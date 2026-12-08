@@ -183,10 +183,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </div>
                 {hud.worldId === 'alba' && (
                   <div className="mt-1.5 flex items-center justify-center gap-1.5">
-                    {[1, 2, 3, 4].map((step) => (
+                    {[1, 2, 3, 4, 5].map((step) => (
                       <div
                         key={step}
-                        className="h-1.5 w-8 sm:w-10 rounded-full"
+                        className="h-1.5 w-7 sm:w-8 rounded-full"
                         style={{
                           backgroundColor:
                             step < hud.act1Tramo

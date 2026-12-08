@@ -13,7 +13,7 @@ export type WorldId = 'sanctuary' | 'alba';
 
 export type DeviceKind = 'desktop' | 'tablet' | 'mobile';
 
-export type Act1Tramo = 1 | 2 | 3 | 4;
+export type Act1Tramo = 1 | 2 | 3 | 4 | 5;
 
 export interface GameSettings {
   brightness: number; // 0.6 to 1.8, default 1.05
@@ -53,9 +53,11 @@ export interface Act1ProgressData {
   campVisited: boolean;
   shopPurchasedInCamp: boolean;
   puzzleSwitchesActivated: number; // 0..3
-  nadiaClueFound: boolean;
+  ambushWave: number; // 0 = not started, 1 = Wave 1 active, 2 = Wave 2 active/complete
+  ambushWave1Cleared: boolean;
   ambushDefeated: boolean;
   relicCollected: boolean;
+  nadiaClueFound: boolean;
 }
 
 export interface SaveData {

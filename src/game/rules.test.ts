@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACT1_AMBUSH_TRIGGER_Z,
   ACT1_CAMP_POS,
+  ACT1_GATE_1_2_POS,
+  ACT1_GATE_4_5_POS,
   ACT1_NADIA_CLUE_POS,
   ACT1_PLATFORMS,
   ACT1_PUZZLE_SWITCHES_TOTAL,
+  ACT1_TOTAL_STAGES,
   ACT1_TRAMO1_BRILLANOS_TARGET,
   ACT1_TRAMO1_ENEMIES_TARGET,
   ACT1_ZONE1_SPAWN,
@@ -26,8 +30,10 @@ import {
   detectDeviceProfile,
   evaluateAct1Tramo,
   getAct1ZoneAtZ,
+  getAlbaBaseElevation,
   getAlbaCorridorCrossSection,
   getEnemyBrillanoDropCount,
+  getGoblinMaxHp,
   getShopItemCurrentCost,
   groundHeightAt,
   isAct1ObjectiveComplete,
@@ -194,18 +200,35 @@ test('Act I completion and 7-Act campaign structure validate properly', () => {
   assert.equal(isAct1ObjectiveComplete(5, 5, 4, 4), true);
 });
 
-test('Act I First-Hour 4 physically separated zones, solid collisions, and climbable platforms resolve deterministically', () => {
-  // 1. Verify genuine physical separation between the 4 zones (>60m between major landmarks!)
+test('Act I First-Hour 5 chained stages, ~440m valley separation, elevation climb, solid collisions & 2-wave ambush gating', () => {
+  assert.equal(ACT1_TOTAL_STAGES, 5);
+  assert.equal(ACT1_PLATFORMS.length, 6);
+
+  // 1. Verify genuine wide physical separation between all 5 stages (>80m between major landmarks!)
   const dist1To2 = Math.hypot(ACT1_CAMP_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_CAMP_POS.z - ACT1_ZONE1_SPAWN.z);
   const dist2To3 = Math.hypot(ACT1_PLATFORMS[0].x - ACT1_CAMP_POS.x, ACT1_PLATFORMS[0].z - ACT1_CAMP_POS.z);
-  const dist3To4 = Math.hypot(ACT1_NADIA_CLUE_POS.x - ACT1_PLATFORMS[2].x, ACT1_NADIA_CLUE_POS.z - ACT1_PLATFORMS[2].z);
-  assert.ok(dist1To2 > 70, `Zone 1 -> Zone 2 should be well separated (got ${dist1To2})`);
-  assert.ok(dist2To3 > 50, `Zone 2 -> Zone 3 should be well separated (got ${dist2To3})`);
-  assert.ok(dist3To4 > 75, `Zone 3 -> Zone 4 should be well separated (got ${dist3To4})`);
+  const dist3To4 = Math.hypot(-8 - ACT1_PLATFORMS[2].x, ACT1_AMBUSH_TRIGGER_Z - ACT1_PLATFORMS[2].z);
+  const dist4To5 = Math.hypot(ACT1_NADIA_CLUE_POS.x - -8, ACT1_NADIA_CLUE_POS.z - ACT1_AMBUSH_TRIGGER_Z);
+  assert.ok(dist1To2 > 120, `Stage 1 -> Stage 2 should require real travel (got ${dist1To2})`);
+  assert.ok(dist2To3 > 80, `Stage 2 -> Stage 3 should require real travel (got ${dist2To3})`);
+  assert.ok(dist3To4 > 80, `Stage 3 -> Stage 4 should require real travel (got ${dist3To4})`);
+  assert.ok(dist4To5 > 100, `Stage 4 -> Stage 5 should require real travel (got ${dist4To5})`);
+
   assert.equal(getAct1ZoneAtZ(ACT1_ZONE1_SPAWN.z), 1);
   assert.equal(getAct1ZoneAtZ(ACT1_CAMP_POS.z), 2);
   assert.equal(getAct1ZoneAtZ(ACT1_PLATFORMS[1].z), 3);
-  assert.equal(getAct1ZoneAtZ(ACT1_NADIA_CLUE_POS.z), 4);
+  assert.equal(getAct1ZoneAtZ(ACT1_AMBUSH_TRIGGER_Z - 20), 4);
+  assert.equal(getAct1ZoneAtZ(ACT1_NADIA_CLUE_POS.z), 5);
+
+  // Verify rising elevation terrace up to the elevated Stage 5 Mirador (+11m above spawn!)
+  const spawnElev = getAlbaBaseElevation(ACT1_ZONE1_SPAWN.z);
+  const miradorElev = getAlbaBaseElevation(ACT1_NADIA_CLUE_POS.z);
+  assert.ok(miradorElev - spawnElev >= 10.5, `Stage 5 Mirador must sit well above valley floor (delta=${miradorElev - spawnElev})`);
+
+  // Verify balanced Act I enemy durability scaling (prevents 2-hit rush kills)
+  assert.ok(getGoblinMaxHp('chaser', 'alba') > getGoblinMaxHp('chaser', 'sanctuary'));
+  assert.ok(getGoblinMaxHp('brute', 'alba') > getGoblinMaxHp('chaser', 'alba'));
+  assert.ok(getGoblinMaxHp('brute', 'alba', true) >= 300);
 
   // 2. Verify walkable platform top & climbable edge mantle
   const step1 = ACT1_PLATFORMS[0];
@@ -215,83 +238,112 @@ test('Act I First-Hour 4 physically separated zones, solid collisions, and climb
   const mantleY = checkPlatformEdgeMantle(step1.x - step1.width * 0.5 - 0.35, step1.z, groundY + step1.topY - 0.4, 2.0, 'alba');
   assert.ok(mantleY !== null && mantleY > groundY + 1.0);
 
-  // 3. Verify solid XZ circle/box collisions with smooth sliding & locked zone barrier blocking
-  const treeCircle = [{ id: 'tree_1', x: 0, z: 95, radius: 1.0 }];
-  const lockedGate = [{ id: 'gate_1_2', minX: -12, maxX: 12, minZ: 53, maxZ: 55, active: true }];
-  const hitTree = resolveSolidCollisionsXZ(0.3, 95.2, 0, 0.55, treeCircle, lockedGate, 'alba');
+  // 3. Verify solid XZ circle/box collisions & unjumpable full-height locked barrier gates
+  const treeCircle = [{ id: 'tree_1', x: 0, z: 190, radius: 1.0 }];
+  const lockedGate = [
+    {
+      id: 'gate_1_2',
+      minX: ACT1_GATE_1_2_POS.x - 12,
+      maxX: ACT1_GATE_1_2_POS.x + 12,
+      minZ: ACT1_GATE_1_2_POS.z - 1.2,
+      maxZ: ACT1_GATE_1_2_POS.z + 1.2,
+      active: true,
+    },
+  ];
+  const hitTree = resolveSolidCollisionsXZ(0.3, 190.2, 0, 0.55, treeCircle, lockedGate, 'alba');
   assert.equal(hitTree.collided, true);
-  assert.ok(Math.hypot(hitTree.x - 0, hitTree.z - 95) >= 1.54);
+  assert.ok(Math.hypot(hitTree.x - 0, hitTree.z - 190) >= 1.54);
 
-  const hitGate = resolveSolidCollisionsXZ(0, 54.6, 0, 0.55, [], lockedGate, 'alba');
-  assert.equal(hitGate.collided, true);
-  assert.ok(hitGate.z >= 55.54, 'Locked gate must block player from crossing north');
+  // Even while jumping high (feetY = 6.0), a locked barrier without topY MUST still block crossing!
+  const hitGateAirborne = resolveSolidCollisionsXZ(
+    ACT1_GATE_1_2_POS.x,
+    ACT1_GATE_1_2_POS.z + 1.1,
+    6.0,
+    0.55,
+    [],
+    lockedGate,
+    'alba'
+  );
+  assert.equal(hitGateAirborne.collided, true);
+  assert.ok(hitGateAirborne.z >= ACT1_GATE_1_2_POS.z + 1.74, 'Locked gate must block airborne jumps too');
 
   // Canyon cliff boundary clamps lateral escape cleanly
-  const { centerX, halfWidth } = getAlbaCorridorCrossSection(100);
-  const hitCliff = resolveSolidCollisionsXZ(centerX + halfWidth + 12, 100, 0, 0.55, [], [], 'alba');
+  const { centerX, halfWidth } = getAlbaCorridorCrossSection(ACT1_GATE_4_5_POS.z + 20);
+  const hitCliff = resolveSolidCollisionsXZ(centerX + halfWidth + 12, ACT1_GATE_4_5_POS.z + 20, 0, 0.55, [], [], 'alba');
   assert.equal(hitCliff.collided, true);
   assert.ok(hitCliff.x <= centerX + halfWidth - 0.54);
 
-  // 4. Verify 4-zone progression flow
+  // 4. Verify 5-stage chained progression flow (cannot skip stages or advance after only Wave 1!)
   let prog = { ...DEFAULT_ACT1_PROGRESS };
   assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
 
-  // Complete Zona 1 -> unlocks Paso 1->2 (Zona 2)
-  prog = {
-    ...prog,
-    tramo1EnemiesDefeated: ACT1_TRAMO1_ENEMIES_TARGET,
-    tramo1BrillanosCollected: ACT1_TRAMO1_BRILLANOS_TARGET,
-  };
+  // Stage 1 -> 2 requires both 6 patrols defeated AND 6 Brillanos gathered
+  prog = { ...prog, tramo1EnemiesDefeated: ACT1_TRAMO1_ENEMIES_TARGET, tramo1BrillanosCollected: 2 };
+  assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
+  prog = { ...prog, tramo1BrillanosCollected: ACT1_TRAMO1_BRILLANOS_TARGET };
   const r1 = evaluateAct1Tramo(prog);
   assert.equal(r1.nextTramo, 2);
   assert.equal(r1.advanced, true);
   prog.tramo = r1.nextTramo;
 
-  // Visit camp & purchase upgrade -> unlocks Paso 2->3 (Zona 3)
-  prog = { ...prog, campVisited: true, shopPurchasedInCamp: true };
+  // Stage 2 -> 3: Visit camp & purchase at least 1 upgrade/supply
+  prog = { ...prog, campVisited: true, shopPurchasedInCamp: false };
+  assert.equal(evaluateAct1Tramo(prog).nextTramo, 2);
+  prog = { ...prog, shopPurchasedInCamp: true };
   const r2 = evaluateAct1Tramo(prog);
   assert.equal(r2.nextTramo, 3);
   prog.tramo = r2.nextTramo;
 
-  // Activate all 3 crystal switches in Zona 3 -> unlocks Paso 3->4 (Zona 4)
+  // Stage 3 -> 4: Activate all 3 Echo Crystal switches in the ruins
+  prog = { ...prog, puzzleSwitchesActivated: 2 };
+  assert.equal(evaluateAct1Tramo(prog).nextTramo, 3);
   prog = { ...prog, puzzleSwitchesActivated: ACT1_PUZZLE_SWITCHES_TOTAL };
   const r3 = evaluateAct1Tramo(prog);
   assert.equal(r3.nextTramo, 4);
   prog.tramo = r3.nextTramo;
 
-  // Defeat Zona 4 ambush, collect Reliquia del Alba, and inspect Nadia's clue -> Hour 1 complete!
-  prog = { ...prog, ambushDefeated: true, relicCollected: true, nadiaClueFound: false };
-  assert.equal(evaluateAct1Tramo(prog).hour1Complete, false);
+  // Stage 4 -> 5: Clearing Wave 1 alone is NOT enough; BOTH Wave 1 & Wave 2 (Centinela Korvak) must be cleared!
+  prog = { ...prog, ambushWave: 1, ambushWave1Cleared: true, ambushDefeated: false };
+  assert.equal(evaluateAct1Tramo(prog).nextTramo, 4);
+  prog = { ...prog, ambushWave: 2, ambushDefeated: true };
+  const r4 = evaluateAct1Tramo(prog);
+  assert.equal(r4.nextTramo, 5);
+  assert.equal(r4.hour1Complete, false);
+  prog.tramo = r4.nextTramo;
+
+  // Stage 5 -> Complete: Inspect Nadia's clue atop the Mirador
   prog = { ...prog, nadiaClueFound: true };
   assert.equal(evaluateAct1Tramo(prog).hour1Complete, true);
 });
 
-test('save serialization round-trips valid data including upgrades, elixirs, act1Progress and drevonPhase', () => {
+test('save serialization round-trips valid data including upgrades, elixirs, 5-stage act1Progress and drevonPhase', () => {
   const payload = serializeSaveData({
     version: 1,
     savedAt: '2026-12-08T10:00:00.000Z',
     phase: 'act1_playing',
     worldId: 'alba',
     actNumber: 1,
-    actTitle: 'Acto I: El Claro del Alba',
+    actTitle: 'Acto I · Etapa 4/5',
     brillanos: 27,
     elixirs: 2,
     playerHp: 110,
     playerMaxHp: 120,
     defeatedEnemies: 15,
-    playerPos: { x: 3.5, z: -4.2 },
+    playerPos: { x: -5.5, z: -112.2 },
     upgrades: { swordLevel: 2, staffLevel: 3, vitalityLevel: 2, agilityLevel: 2 },
     drevonPhase: 3,
     act1Progress: {
-      tramo: 3,
-      tramo1EnemiesDefeated: 3,
-      tramo1BrillanosCollected: 4,
+      tramo: 4,
+      tramo1EnemiesDefeated: 6,
+      tramo1BrillanosCollected: 6,
       campVisited: true,
       shopPurchasedInCamp: true,
-      puzzleSwitchesActivated: 2,
-      nadiaClueFound: false,
+      puzzleSwitchesActivated: 3,
+      ambushWave: 2,
+      ambushWave1Cleared: true,
       ambushDefeated: false,
       relicCollected: false,
+      nadiaClueFound: false,
     },
     settings: { ...DEFAULT_SETTINGS, brightness: 1.4, musicEnabled: false },
   });
@@ -304,8 +356,10 @@ test('save serialization round-trips valid data including upgrades, elixirs, act
   assert.equal(parsed.upgrades?.swordLevel, 2);
   assert.equal(parsed.upgrades?.staffLevel, 3);
   assert.equal(parsed.upgrades?.agilityLevel, 2);
-  assert.equal(parsed.act1Progress?.tramo, 3);
-  assert.equal(parsed.act1Progress?.puzzleSwitchesActivated, 2);
+  assert.equal(parsed.act1Progress?.tramo, 4);
+  assert.equal(parsed.act1Progress?.puzzleSwitchesActivated, 3);
+  assert.equal(parsed.act1Progress?.ambushWave, 2);
+  assert.equal(parsed.act1Progress?.ambushWave1Cleared, true);
   assert.equal(parsed.act1Progress?.campVisited, true);
   assert.equal(parsed.drevonPhase, 3);
   assert.equal(parsed.worldId, 'alba');

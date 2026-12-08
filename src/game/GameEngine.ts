@@ -34,11 +34,13 @@ import {
   ACT1_GATE_1_2_POS,
   ACT1_GATE_2_3_POS,
   ACT1_GATE_3_4_POS,
+  ACT1_GATE_4_5_POS,
   ACT1_NADIA_CLUE_POS,
   ACT1_NORTH_GATE_POS,
   ACT1_PLATFORMS,
   ACT1_PUZZLE_SWITCHES_TOTAL,
   ACT1_RELIC_POS,
+  ACT1_TOTAL_STAGES,
   ACT1_TRAMO1_BRILLANOS_TARGET,
   ACT1_TRAMO1_ENEMIES_TARGET,
   ACT1_TRAMO_META,
@@ -57,9 +59,11 @@ import {
   detectDeviceProfile,
   evaluateAct1Tramo,
   getAct1ZoneAtZ,
+  getAlbaBaseElevation,
   getAlbaCorridorCrossSection,
   getDrevonWaveSpec,
   getEnemyBrillanoDropCount,
+  getGoblinMaxHp,
   groundHeightAt,
   resolveAdaptiveQualityProfile,
   resolveBrillanoPurchase,
@@ -396,7 +400,7 @@ export class GameEngine {
     this.scene.background = new THREE.Color(0x233858);
     this.scene.fog = new THREE.FogExp2(0x526a86, 0.0072);
 
-    this.camera = new THREE.PerspectiveCamera(54, width / height, 0.15, 360);
+    this.camera = new THREE.PerspectiveCamera(54, width / height, 0.15, 420);
 
     // Mandatory studio PBR environment reflections (RoomEnvironment)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -488,12 +492,12 @@ export class GameEngine {
   private buildTerrainMesh(worldId: WorldId): THREE.Mesh {
     const geo =
       worldId === 'alba'
-        ? new THREE.PlaneGeometry(180, 340, 64, 116)
+        ? new THREE.PlaneGeometry(240, 520, 72, 150)
         : new THREE.PlaneGeometry(160, 160, 52, 52);
     geo.rotateX(-Math.PI / 2);
     if (worldId === 'alba') {
-      // Shift corridor mesh to span z ∈ [-182, +158] covering all 4 physically separated zones
-      geo.translate(0, 0, -12);
+      // Shift corridor mesh to span z ∈ [-270, +250] covering the full ~440m 5-stage ascending valley
+      geo.translate(0, 0, -10);
     }
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -543,7 +547,7 @@ export class GameEngine {
         );
     };
 
-    const count = worldId === 'alba' ? Math.round(this.quality.grassCount * 1.45) : this.quality.grassCount;
+    const count = worldId === 'alba' ? Math.round(this.quality.grassCount * 1.8) : this.quality.grassCount;
     const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, count);
     inst.frustumCulled = false;
     const dummy = new THREE.Object3D();
@@ -757,14 +761,14 @@ export class GameEngine {
     this.albaBoxes = [];
     this.zoneGates = [];
 
-    // True 3D Zelda golden-dawn mountains, highland castle & volumetric clouds (follows gently along 260m corridor)
+    // True 3D Zelda golden-dawn mountains, highland castle & volumetric clouds (follows gently along ~440m corridor)
     const backdrop = createBotw3dWorldBackdrop('alba', this.textures);
     this.albaBackdropGroup = backdrop.group;
     this.albaWorld.add(backdrop.group);
     this.clouds3D.push(...backdrop.clouds);
     this.albaWorld.add(this.buildTerrainMesh('alba'));
 
-    // Continuous winding mossy flagstone trail connecting Zona 1 -> Zona 2 -> Zona 3 -> Zona 4 (~250m!)
+    // Continuous sinuous mossy flagstone road connecting all 5 chained stages (~440m!)
     const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.cobbleMap,
@@ -778,35 +782,49 @@ export class GameEngine {
     const slabGeo = new THREE.PlaneGeometry(5.8, 5.8);
     slabGeo.rotateX(-Math.PI / 2);
     let slabIdx = 0;
-    for (let tz = 110; tz >= -136; tz -= 5.6) {
+    for (let tz = 204; tz >= -220; tz -= 5.4) {
       const { centerX } = getAlbaCorridorCrossSection(tz);
       const slab = new THREE.Mesh(slabGeo, cobbleMat);
-      slab.position.set(centerX, groundHeightAt(centerX, tz, 'alba') + 0.028, tz);
-      slab.rotation.y = slabIdx * 0.58;
+      slab.position.set(centerX, groundHeightAt(centerX, tz, 'alba') + 0.032, tz);
+      slab.rotation.y = slabIdx * 0.56;
       slab.receiveShadow = true;
       this.albaWorld.add(slab);
       slabIdx++;
     }
-    // Side stone spur leading into Bram's Campamento in Zona 2
+    // Side stone spur leading into Bram's Campamento in Etapa 2
     for (const [tx, tz] of [
-      [-9.5, 25.0],
-      [-11.8, 23.4],
+      [-19.5, 76.0],
+      [-21.8, 74.0],
+      [-24.0, 72.0],
     ]) {
       const slab = new THREE.Mesh(slabGeo, cobbleMat);
-      slab.position.set(tx, groundHeightAt(tx, tz, 'alba') + 0.028, tz);
+      slab.position.set(tx, groundHeightAt(tx, tz, 'alba') + 0.032, tz);
       slab.rotation.y = 0.45;
       slab.receiveShadow = true;
       this.albaWorld.add(slab);
     }
+    // Scenic stone lookout plaza atop Etapa 5 Mirador del Rastro de Nadia
+    const miradorPlazaGeo = new THREE.PlaneGeometry(15, 15);
+    miradorPlazaGeo.rotateX(-Math.PI / 2);
+    const miradorPlaza = new THREE.Mesh(miradorPlazaGeo, cobbleMat);
+    miradorPlaza.position.set(
+      ACT1_NADIA_CLUE_POS.x,
+      groundHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba') + 0.036,
+      ACT1_NADIA_CLUE_POS.z
+    );
+    miradorPlaza.receiveShadow = true;
+    this.albaWorld.add(miradorPlaza);
 
-    // 3 PHYSICAL ZONE BARRIER GATES sealing the rocky passes until each zone's milestone is completed!
+    // 4 PHYSICAL RUNIC BARRIER GATES sealing the rocky passes until each stage's milestone is completed!
+    // Full-height BoxColliders (no topY) & wide ±12m span prevent jumping over or slipping around locked passes.
     const gateSpecs: Array<{ id: string; pos: { x: number; z: number }; unlockTramo: Act1Tramo; color: number }> = [
       { id: 'gate_1_2', pos: ACT1_GATE_1_2_POS, unlockTramo: 2, color: 0xffa838 },
       { id: 'gate_2_3', pos: ACT1_GATE_2_3_POS, unlockTramo: 3, color: 0x4ce8a8 },
       { id: 'gate_3_4', pos: ACT1_GATE_3_4_POS, unlockTramo: 4, color: 0x58e8ff },
+      { id: 'gate_4_5', pos: ACT1_GATE_4_5_POS, unlockTramo: 5, color: 0xff5c6c },
     ];
     for (const gs of gateSpecs) {
-      const span = 14.5;
+      const span = 14.8;
       const gateRef = createZoneBarrierGate(this.textures, span, gs.color);
       const gy = groundHeightAt(gs.pos.x, gs.pos.z, 'alba');
       gateRef.group.position.set(gs.pos.x, gy, gs.pos.z);
@@ -814,16 +832,16 @@ export class GameEngine {
 
       // Solid stone pylons on both sides of the rocky pass
       this.albaCircles.push(
-        { id: `${gs.id}_pylon_l`, x: gs.pos.x - span * 0.5, z: gs.pos.z, radius: 1.25 },
-        { id: `${gs.id}_pylon_r`, x: gs.pos.x + span * 0.5, z: gs.pos.z, radius: 1.25 }
+        { id: `${gs.id}_pylon_l`, x: gs.pos.x - span * 0.5, z: gs.pos.z, radius: 1.3 },
+        { id: `${gs.id}_pylon_r`, x: gs.pos.x + span * 0.5, z: gs.pos.z, radius: 1.3 }
       );
-      // Solid toggleable barrier wall blocking passage until unlocked
+      // Full-height solid toggleable barrier wall blocking passage until unlocked (no topY -> unjumpable!)
       const box: BoxCollider = {
         id: `${gs.id}_barrier`,
-        minX: gs.pos.x - 8.5,
-        maxX: gs.pos.x + 8.5,
-        minZ: gs.pos.z - 0.9,
-        maxZ: gs.pos.z + 0.9,
+        minX: gs.pos.x - 12.0,
+        maxX: gs.pos.x + 12.0,
+        minZ: gs.pos.z - 1.2,
+        maxZ: gs.pos.z + 1.2,
         active: true,
       };
       this.albaBoxes.push(box);
@@ -836,7 +854,7 @@ export class GameEngine {
       });
     }
 
-    // ZONA 2: Bram's Campamento & Brillano Forge Altar (SOLID stall + campfire ring)
+    // ETAPA 2: Bram's Campamento & Brillano Forge Altar (SOLID stall + campfire ring)
     this.merchantCampRef = createMerchantCamp(this.textures);
     const campY = groundHeightAt(ACT1_CAMP_POS.x, ACT1_CAMP_POS.z, 'alba');
     this.merchantCampRef.group.position.set(ACT1_CAMP_POS.x, campY, ACT1_CAMP_POS.z);
@@ -858,7 +876,7 @@ export class GameEngine {
       radius: 1.05,
     });
 
-    // ZONA 3: Walkable & Climbable Elevated Carved Stone Ruin Platforms (SOLID vertical walls!)
+    // ETAPA 3: Walkable & Climbable Elevated Carved Stone Ruin Platforms (SOLID vertical walls!)
     for (const p of ACT1_PLATFORMS) {
       const py = groundHeightAt(p.x, p.z, 'alba');
       const plat = createStonePlatform(this.textures, p.width, p.depth, p.topY);
@@ -875,7 +893,7 @@ export class GameEngine {
       });
     }
 
-    // ZONA 4: Curved Ancient Mossy Portal Archway sealing the northern passage to Act II (SOLID columns)
+    // ETAPA 5: Curved Ancient Mossy Portal Archway crowning the elevated Mirador del Alba (SOLID columns)
     const arch = createAncientArchway(this.textures);
     arch.position.set(
       ACT1_NORTH_GATE_POS.x,
@@ -888,18 +906,20 @@ export class GameEngine {
       { id: 'alba_north_arch_r', x: ACT1_NORTH_GATE_POS.x + 4.2, z: ACT1_NORTH_GATE_POS.z, radius: 1.15 }
     );
 
-    // Standing Runestones guiding the player along all 4 separated zones (ALL SOLID)
+    // Standing Runestones guiding the player along all 5 separated stages (ALL SOLID)
     const albaRunes: Array<[number, number, number, number]> = [
-      [-6.8, 102.0, 1.0, 0.35],
-      [6.8, 76.0, 0.96, -0.45],
-      [-2.0, 36.0, 1.05, 0.4],
-      [-14.5, 12.0, 0.96, 0.5],
-      [11.0, -18.5, 1.12, -0.45],
-      [-7.5, -62.0, 1.05, 0.5],
-      [-9.5, -106.0, 1.12, 0.45],
-      [9.5, -106.0, 1.12, -0.45],
-      [-8.8, -133.5, 1.1, 0.5],
-      [8.8, -133.5, 1.1, -0.5],
+      [-7.2, 194.0, 1.0, 0.35],
+      [8.4, 152.0, 0.98, -0.45],
+      [-10.0, 96.0, 1.04, 0.42],
+      [-26.5, 58.0, 0.98, 0.52],
+      [18.5, 14.0, 1.1, -0.4],
+      [-4.0, -56.0, 1.06, 0.48],
+      [-14.0, -112.0, 1.12, 0.45],
+      [8.5, -124.0, 1.1, -0.45],
+      [-14.5, -148.0, 1.12, 0.5],
+      [4.5, -154.0, 1.08, -0.48],
+      [-9.2, -206.0, 1.14, 0.5],
+      [9.2, -206.0, 1.14, -0.5],
     ];
     albaRunes.forEach(([rx, rz, sc, rot], idx) => {
       const rune = createStandingRunestone(this.textures, sc);
@@ -924,29 +944,39 @@ export class GameEngine {
       this.albaCircles.push({ id, x, z, radius: 1.15 * sc });
     };
 
-    // Border groves & cliff boulders lining BOTH flanks of all 4 zones (ALL SOLID!)
+    // Border groves & cliff boulders lining BOTH flanks of all 5 stages (ALL SOLID!)
     let propIdx = 0;
-    for (let z = 112; z >= -134; z -= 11.5) {
+    for (let z = 208; z >= -220; z -= 12.0) {
       const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
-      // Skip directly across narrow pass gates so players have clear sightlines to the runic gates
-      if (Math.abs(z - ACT1_GATE_1_2_POS.z) < 5.5 || Math.abs(z - ACT1_GATE_2_3_POS.z) < 5.5 || Math.abs(z - ACT1_GATE_3_4_POS.z) < 5.5) {
+      // Keep clean sightlines directly across the 4 narrow pass gates
+      if (
+        Math.abs(z - ACT1_GATE_1_2_POS.z) < 6.5 ||
+        Math.abs(z - ACT1_GATE_2_3_POS.z) < 6.5 ||
+        Math.abs(z - ACT1_GATE_3_4_POS.z) < 6.5 ||
+        Math.abs(z - ACT1_GATE_4_5_POS.z) < 6.5
+      ) {
         continue;
       }
       for (const side of [-1, 1]) {
-        const edgeX = centerX + side * (halfWidth - 2.2 - (propIdx % 3) * 1.1);
+        const edgeX = centerX + side * (halfWidth - 2.4 - (propIdx % 3) * 1.15);
         const edgeZ = z + side * ((propIdx % 2) * 2.2);
         // Keep Bram's camp clear
-        if (Math.hypot(edgeX - ACT1_CAMP_POS.x, edgeZ - ACT1_CAMP_POS.z) < 7.2) continue;
-        // Keep Zona 3 stone platforms clear
-        if (ACT1_PLATFORMS.some((p) => Math.hypot(edgeX - p.x, edgeZ - p.z) < 5.6)) continue;
+        if (Math.hypot(edgeX - ACT1_CAMP_POS.x, edgeZ - ACT1_CAMP_POS.z) < 7.5) continue;
+        // Keep Etapa 3 stone platforms clear
+        if (ACT1_PLATFORMS.some((p) => Math.hypot(edgeX - p.x, edgeZ - p.z) < 5.8)) continue;
+        // Keep Mirador summit open around Nadia's clue & archway
+        if (Math.hypot(edgeX - ACT1_NADIA_CLUE_POS.x, edgeZ - ACT1_NADIA_CLUE_POS.z) < 8.5) continue;
 
         const treeScale = 0.96 + (propIdx % 3) * 0.18;
         addSolidTree(`alba_flank_tree_${propIdx}`, edgeX, edgeZ, treeScale, propIdx + 17);
 
         if (propIdx % 2 === 0) {
           const rx = edgeX - side * 2.8;
-          const rz = edgeZ + 3.2;
-          if (Math.hypot(rx - ACT1_CAMP_POS.x, rz - ACT1_CAMP_POS.z) > 6.5) {
+          const rz = edgeZ + 3.0;
+          if (
+            Math.hypot(rx - ACT1_CAMP_POS.x, rz - ACT1_CAMP_POS.z) > 6.8 &&
+            Math.hypot(rx - ACT1_NADIA_CLUE_POS.x, rz - ACT1_NADIA_CLUE_POS.z) > 7.5
+          ) {
             addSolidBoulder(`alba_flank_rock_${propIdx}`, rx, rz, 1.05 + (propIdx % 3) * 0.22, propIdx + 31);
           }
         }
@@ -954,51 +984,61 @@ export class GameEngine {
       }
     }
 
-    // Curated interior landmark trees & boulders inside each zone (provide cover & tangible solid collision!)
+    // Curated interior landmark trees & boulders inside all 5 stages (provide tactical cover, detours & solid collisions!)
     const interiorTrees: Array<[number, number, number]> = [
-      // Zona 1: Claro del Despertar (landmark oak & flank cover well off spawn (0, 108))
-      [-4.8, 100.5, 1.12],
-      [9.4, 92.0, 1.08],
-      [-10.2, 78.0, 1.16],
-      [8.6, 68.5, 1.02],
-      // Zona 2: Campamento del Mercader
-      [3.8, 30.5, 1.15],
-      [4.5, 13.0, 1.06],
-      [-17.2, 33.5, 1.14],
-      // Zona 3: Sendero de las Ruinas
-      [-7.8, -24.5, 1.1],
-      [18.8, -56.0, 1.16],
-      // Zona 4: Cañón de la Emboscada
-      [-12.2, -98.0, 1.14],
-      [12.5, -101.0, 1.12],
-      [-13.5, -121.0, 1.18],
-      [13.8, -122.0, 1.15],
+      // Etapa 1: Claro del Despertar + Western Boulder Glen + Eastern Woodland Cove
+      [-5.2, 194.0, 1.12],
+      [9.8, 184.0, 1.08],
+      [-18.5, 174.0, 1.18],
+      [-2.5, 162.0, 1.05],
+      [16.8, 149.0, 1.16],
+      [-8.5, 134.0, 1.1],
+      // Etapa 2: Campamento y Mejora
+      [-7.2, 88.0, 1.14],
+      [-5.4, 62.0, 1.12],
+      [-28.5, 86.0, 1.15],
+      // Etapa 3: Ruinas del Eco
+      [0.5, -10.0, 1.12],
+      [25.5, -42.0, 1.16],
+      [-6.5, -62.0, 1.1],
+      // Etapa 4: Cañón · Emboscada en 2 Oleadas
+      [-19.5, -120.0, 1.16],
+      [6.5, -124.0, 1.12],
+      [-18.0, -144.0, 1.18],
+      [5.5, -148.0, 1.14],
+      // Etapa 5: Ascenso al Mirador del Rastro de Nadia
+      [-10.8, -190.0, 1.15],
+      [10.8, -192.0, 1.15],
     ];
     interiorTrees.forEach(([tx, tz, sc], idx) => addSolidTree(`alba_int_tree_${idx}`, tx, tz, sc, idx + 81));
 
     const interiorBoulders: Array<[number, number, number]> = [
-      // Zona 1
-      [5.4, 101.0, 1.18],
-      [-7.2, 85.0, 1.24],
-      [7.4, 75.5, 1.12],
-      // Zona 2
-      [1.8, 22.0, 1.25],
-      [-5.2, 9.5, 1.08],
-      // Zona 3
-      [-3.4, -31.0, 1.2],
-      [10.2, -50.0, 1.15],
-      // Zona 4
-      [-8.5, -112.0, 1.32],
-      [8.8, -114.0, 1.28],
+      // Etapa 1
+      [5.8, 194.5, 1.18],
+      [-15.5, 166.0, 1.28],
+      [12.4, 156.0, 1.22],
+      [3.6, 132.0, 1.16],
+      // Etapa 2
+      [-11.2, 74.0, 1.22],
+      [-14.5, 52.0, 1.15],
+      // Etapa 3
+      [8.5, -24.0, 1.24],
+      [14.0, -44.0, 1.18],
+      // Etapa 4
+      [-14.0, -132.0, 1.32],
+      [1.8, -134.0, 1.28],
+      // Etapa 5
+      [-8.5, -198.0, 1.2],
+      [8.5, -198.0, 1.2],
     ];
     interiorBoulders.forEach(([rx, rz, sc], idx) => addSolidBoulder(`alba_int_rock_${idx}`, rx, rz, sc, idx + 113));
 
-    // Golden-dawn wildflowers & ferns framing all 4 zones
-    for (let s = 0; s < 28; s++) {
-      const sz = 108 - s * 8.6;
+    // Golden-dawn wildflowers & ferns framing all 5 stages
+    for (let s = 0; s < 42; s++) {
+      const sz = 206 - s * 10.1;
       const { centerX, halfWidth } = getAlbaCorridorCrossSection(sz);
       const side = s % 2 === 0 ? -1 : 1;
-      const sx = centerX + side * Math.min(halfWidth - 2.4, 5.2 + (s % 3) * 3.2);
+      const sx = centerX + side * Math.min(halfWidth - 2.6, 5.2 + (s % 3) * 3.4);
       const patch = createLushFoliagePatch(this.textures, 'alba', 0.95 + (s % 3) * 0.2, s + 5);
       patch.position.set(sx, groundHeightAt(sx, sz, 'alba'), sz);
       this.albaWorld.add(patch);
@@ -1165,7 +1205,7 @@ export class GameEngine {
     rig.root.position.set(x, y, z);
     this.actorGroup.add(rig.root);
 
-    const maxHp = isBoss ? 220 : variant === 'brute' ? 76 : variant === 'ranged' ? 38 : 42;
+    const maxHp = getGoblinMaxHp(variant, this.worldId, isBoss);
     this.goblins.push({
       id: this.nextEntityId++,
       variant,
@@ -1553,7 +1593,11 @@ export class GameEngine {
     this.aranel.root.position.copy(this.playerPos);
     this.aranel.root.rotation.y = this.playerYaw;
     if (this.albaBackdropGroup) {
-      this.albaBackdropGroup.position.set(this.playerPos.x * 0.65, 0, this.playerPos.z * 0.65);
+      this.albaBackdropGroup.position.set(
+        this.playerPos.x * 0.72,
+        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        this.playerPos.z * 0.72
+      );
     }
     // Start lying unconscious on the dawn grass
     this.aranel.bodyGroup.rotation.x = -Math.PI / 2;
@@ -1564,7 +1608,7 @@ export class GameEngine {
     this.emitHud();
   }
 
-  /** Direct entry into any of Act I Hour 1's 4 physically separated zones (?autostart=act1 | act1_tramo2..4) */
+  /** Direct entry into any of Act I Hour 1's 5 chained stages (?autostart=act1 | act1_tramo2..5) */
   public startAct1Direct(targetTramo: Act1Tramo = 1): void {
     this.audio.unlock();
     this.clearDynamicEntities();
@@ -1575,7 +1619,7 @@ export class GameEngine {
     this.playerHp = 100;
     this.stamina = 100;
     this.elixirsCount = 0;
-    this.brillanosCount = targetTramo >= 2 ? 32 : 8;
+    this.brillanosCount = targetTramo >= 2 ? 36 : 8;
     this.act1Progress = {
       tramo: targetTramo,
       tramo1EnemiesDefeated: targetTramo >= 2 ? ACT1_TRAMO1_ENEMIES_TARGET : 0,
@@ -1583,16 +1627,19 @@ export class GameEngine {
       campVisited: targetTramo >= 3,
       shopPurchasedInCamp: targetTramo >= 3,
       puzzleSwitchesActivated: targetTramo >= 4 ? ACT1_PUZZLE_SWITCHES_TOTAL : 0,
-      nadiaClueFound: false,
-      ambushDefeated: false,
+      ambushWave: targetTramo >= 5 ? 2 : 0,
+      ambushWave1Cleared: targetTramo >= 5,
+      ambushDefeated: targetTramo >= 5,
       relicCollected: false,
+      nadiaClueFound: false,
     };
 
     const spawnByTramo: Record<Act1Tramo, [number, number]> = {
-      1: [ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z], // Zona 1: Claro del Despertar (z = +108)
-      2: [-8.8, 26.2], // Zona 2: Campamento del Mercader (z = +26, >80m away!)
-      3: [4.0, -18.5], // Zona 3: Sendero de las Ruinas y Puzle (z = -18.5)
-      4: [0.0, -96.0], // Zona 4: Cañón de la Emboscada y Rastro de Nadia (z = -96)
+      1: [ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z], // Etapa 1: Claro del Despertar (z = +202)
+      2: [-18.5, 76.5], // Etapa 2: Campamento del Mercader (z = +76.5, >125m away!)
+      3: [10.0, 12.0], // Etapa 3: Ruinas del Eco y Puzle de 3 Cristales (z = +12)
+      4: [-5.0, -108.0], // Etapa 4: Cañón · Emboscada en 2 Oleadas (z = -108)
+      5: [0.0, -184.0], // Etapa 5: Ascenso al Mirador del Rastro de Nadia (z = -184)
     };
     const [sx, sz] = spawnByTramo[targetTramo];
     this.setupAct1Gameplay(sx, sz, true);
@@ -1602,60 +1649,85 @@ export class GameEngine {
     this.act1BrillanosCollected = this.act1Progress.tramo1BrillanosCollected;
     this.act1EnemiesDefeated = this.act1Progress.tramo1EnemiesDefeated;
 
-    // --- ZONA 1: Claro del Despertar (z: +116 .. +60) ---
+    // --- ETAPA 1: Despertar y Reconocimiento (z: +212 .. +118) ---
     if (this.act1Progress.tramo === 1) {
-      this.spawnBrillano(-3.2, 101.5, 'cyan');
-      this.spawnBrillano(3.6, 97.5, 'gold');
-      this.spawnBrillano(-5.4, 88.5, 'gold');
-      this.spawnBrillano(4.8, 83.5, 'cyan');
-      this.spawnBrillano(-2.8, 72.0, 'gold');
-      this.spawnBrillano(3.2, 66.5, 'cyan');
+      // 10 scattered Brillanos along the sinuous road + western boulder glen + eastern woodland cove
+      this.spawnBrillano(-3.4, 195.0, 'cyan');
+      this.spawnBrillano(3.8, 189.0, 'gold');
+      this.spawnBrillano(-12.5, 178.0, 'gold');
+      this.spawnBrillano(-22.5, 171.5, 'cyan'); // Western boulder glen detour
+      this.spawnBrillano(-4.2, 165.0, 'gold');
+      this.spawnBrillano(8.5, 154.0, 'cyan');
+      this.spawnBrillano(18.0, 146.5, 'gold'); // Eastern woodland cove detour
+      this.spawnBrillano(1.2, 140.0, 'cyan');
+      this.spawnBrillano(-7.5, 130.0, 'gold');
+      this.spawnBrillano(-12.0, 122.0, 'cyan');
 
-      // 4 straggler duendecillos blocking the forest path toward Gate 1-2
-      this.spawnGoblin('chaser', -4.6, 88.0, 'tramo1');
-      this.spawnGoblin('chaser', 4.6, 81.5, 'tramo1');
-      this.spawnGoblin('ranged', -1.2, 71.0, 'tramo1');
-      this.spawnGoblin('chaser', 2.4, 63.5, 'tramo1');
+      // 2 Patrols (6 duendecillos: 3 chasers, 2 ranged, 1 brute) guarding the woodland road toward Gate 1-2
+      // Patrol A (Mid-trail & western glen)
+      this.spawnGoblin('chaser', -7.2, 174.0, 'tramo1');
+      this.spawnGoblin('chaser', 2.4, 168.0, 'tramo1');
+      this.spawnGoblin('ranged', -9.8, 161.0, 'tramo1');
+      // Patrol B (Camp approach clearing)
+      this.spawnGoblin('chaser', 5.2, 139.0, 'tramo1');
+      this.spawnGoblin('ranged', -4.2, 131.5, 'tramo1');
+      this.spawnGoblin('brute', -11.8, 125.0, 'tramo1');
     }
-    this.spawnDestructible('crate', -6.2, 95.5, 3);
-    this.spawnDestructible('crate', 6.0, 90.0, 3);
-    this.spawnDestructible('crate', -5.2, 68.5, 3);
+    this.spawnDestructible('crate', -7.2, 184.0, 3);
+    this.spawnDestructible('crate', -21.0, 168.0, 4);
+    this.spawnDestructible('crate', 15.5, 143.0, 4);
+    this.spawnDestructible('crate', -6.4, 124.0, 3);
 
-    // --- ZONA 2: Campamento del Mercader (z: +44 .. +2) ---
-    this.spawnBrillano(-9.5, 34.0, 'gold');
-    this.spawnBrillano(-7.2, 14.5, 'cyan');
-    this.spawnDestructible('crate', -10.5, 31.0, 4);
-    this.spawnDestructible('crate', -8.4, 15.5, 4);
+    // --- ETAPA 2: Campamento y Mejora (z: +108 .. +38) ---
+    this.spawnBrillano(-16.0, 94.0, 'gold');
+    this.spawnBrillano(-13.5, 62.0, 'cyan');
+    this.spawnBrillano(-10.5, 44.0, 'gold');
+    this.spawnDestructible('crate', -15.5, 86.0, 4);
+    this.spawnDestructible('crate', -27.5, 66.0, 4);
+    this.spawnDestructible('crate', -12.0, 46.5, 4);
 
-    // --- ZONA 3: Sendero de las Ruinas y Puzle (z: -14 .. -72) ---
-    this.spawnBrillano(11.5, -26.0, 'cyan'); // atop step_1
-    this.spawnBrillano(14.5, -42.5, 'gold'); // atop step_3
-    this.spawnBrillano(-10.5, -48.5, 'gold'); // atop west_ledge
+    // --- ETAPA 3: Ruinas y Puzle de 3 Cristales (z: +24 .. -76) ---
+    this.spawnBrillano(18.0, -2.0, 'cyan'); // atop step_1
+    this.spawnBrillano(24.5, -13.0, 'gold'); // atop step_2
+    this.spawnBrillano(23.0, -26.5, 'gold'); // atop step_3
+    this.spawnBrillano(-9.5, -44.5, 'cyan'); // atop west_ledge
 
-    this.spawnDestructible('urn', 10.5, -20.0, 3);
-    this.spawnDestructible('urn', 16.2, -33.5, 4); // atop step_2!
-    this.spawnDestructible('urn', -8.2, -34.0, 3);
-    this.spawnDestructible('urn', 4.5, -58.5, 4); // atop ruin_plinth!
+    this.spawnDestructible('urn', 16.5, 6.0, 3);
+    this.spawnDestructible('urn', 24.5, -13.0, 4); // atop step_2
+    this.spawnDestructible('urn', -3.5, -31.5, 4); // atop west_step
+    this.spawnDestructible('urn', 10.0, -58.0, 5); // atop ruin_plinth
 
     const switchCoords: Array<[number, number]> = [
-      [17.5, -21.5], // Ground ruin crystal (east trail)
-      [14.5, -42.5], // High stepping platform #3 crystal (jump/mantle or hit with staff!)
-      [-10.5, -48.5], // West elevated stone ledge crystal
+      [26.0, 8.0], // Crystal 1: Eastern ruin terrace (ground level)
+      [23.0, -26.5], // Crystal 2: High stepping platform #3 (climb/mantle or staff shot)
+      [-9.5, -44.5], // Crystal 3: Western elevated stone ledge across the courtyard
     ];
     switchCoords.forEach(([sx, sz], idx) => {
       this.spawnCrystalSwitch(sx, sz, idx < this.act1Progress.puzzleSwitchesActivated);
     });
 
     if (this.act1Progress.tramo <= 3) {
-      this.spawnGoblin('chaser', 7.5, -24.0, 'tramo3');
-      this.spawnGoblin('ranged', -6.0, -39.0, 'tramo3');
-      this.spawnGoblin('brute', 4.5, -52.5, 'tramo3');
+      this.spawnGoblin('chaser', 12.5, -4.0, 'tramo3');
+      this.spawnGoblin('ranged', 19.5, -20.0, 'tramo3');
+      this.spawnGoblin('chaser', -2.0, -37.0, 'tramo3');
+      this.spawnGoblin('brute', 7.0, -53.0, 'tramo3');
     }
 
-    // --- ZONA 4: Cañón de la Emboscada y Rastro de Nadia (z: -88 .. -140) ---
-    if (this.act1Progress.tramo === 4 && !this.act1Progress.ambushDefeated && this.playerPos.z < ACT1_AMBUSH_TRIGGER_Z) {
-      this.spawnAct1Ambush();
-    } else if (this.act1Progress.ambushDefeated) {
+    // --- ETAPA 4: Cañón · Emboscada en 2 Oleadas (z: -92 .. -166) ---
+    if (
+      this.act1Progress.tramo === 4 &&
+      !this.act1Progress.ambushDefeated &&
+      this.playerPos.z < ACT1_AMBUSH_TRIGGER_Z
+    ) {
+      if (this.act1Progress.ambushWave1Cleared || this.act1Progress.ambushWave === 2) {
+        this.spawnAct1AmbushWave2();
+      } else {
+        this.spawnAct1AmbushWave1();
+      }
+    }
+
+    // --- ETAPA 5: Mirador del Rastro de Nadia (z: -178 .. -226) ---
+    if (this.act1Progress.tramo === 5 || this.act1Progress.ambushDefeated) {
       if (!this.act1Progress.relicCollected) this.spawnHighlightedRelic();
       if (!this.act1Progress.nadiaClueFound) this.revealNadiaClue(false);
     }
@@ -1672,38 +1744,90 @@ export class GameEngine {
 
     if (announce) {
       this.audio.playBrillanoCollect();
-      this.spawnParticleBurst(_v2.set(ACT1_NADIA_CLUE_POS.x, y + 1.0, ACT1_NADIA_CLUE_POS.z), 28, 0x62f2ff, 6.8, 1.15);
+      this.spawnParticleBurst(
+        _v2.set(ACT1_NADIA_CLUE_POS.x, y + 1.0, ACT1_NADIA_CLUE_POS.z),
+        28,
+        0x62f2ff,
+        6.8,
+        1.15
+      );
       this.setSubtitle(
         'NARRADOR',
-        '¡Junto al Arco del Norte brilla el rastro luminoso de Nadia!',
+        'En lo alto del Mirador del Alba resplandece el rastro luminoso de Nadia...',
         'gold',
-        4.4
+        4.6
       );
     }
   }
 
-  private spawnAct1Ambush(): void {
-    if (this.ambushSpawned) return;
+  /** Etapa 4 · Oleada 1/2: 5 duendecillos ágiles (3 perseguidores + 2 hechiceros a distancia) */
+  private spawnAct1AmbushWave1(): void {
+    if (this.ambushSpawned && this.act1Progress.ambushWave >= 1) return;
     this.ambushSpawned = true;
-    const arenaZ = -118.0;
-    this.spawnGoblin('chaser', -6.2, arenaZ + 4.5, 'ambush');
-    this.spawnGoblin('chaser', 6.2, arenaZ + 4.5, 'ambush');
-    this.spawnGoblin('ranged', -8.4, arenaZ - 2.2, 'ambush');
-    this.spawnGoblin('ranged', 8.4, arenaZ - 2.2, 'ambush');
-    this.spawnGoblin('brute', 3.8, arenaZ + 1.2, 'ambush');
-    // Ambush Leader Mini-Boss: Caudillo Korvak!
-    this.spawnGoblin('brute', 0, arenaZ - 2.0, 'chief', true);
+    this.act1Progress.ambushWave = 1;
+    const arenaX = -8.0;
+    const arenaZ = -132.0;
+    this.spawnGoblin('chaser', arenaX - 6.5, arenaZ + 9.0, 'ambush');
+    this.spawnGoblin('chaser', arenaX + 6.5, arenaZ + 9.0, 'ambush');
+    this.spawnGoblin('chaser', arenaX, arenaZ + 3.0, 'ambush');
+    this.spawnGoblin('ranged', arenaX - 9.5, arenaZ - 4.5, 'ambush');
+    this.spawnGoblin('ranged', arenaX + 9.5, arenaZ - 4.5, 'ambush');
 
     this.audio.playDrevonRoar();
-    this.trauma = Math.min(1, this.trauma + 0.42);
-    this.spawnParticleBurst(_v2.set(0, 1.4, arenaZ), 26, 0xff6b42, 6.8, 1.15);
+    this.trauma = Math.min(1, this.trauma + 0.38);
+    this.spawnParticleBurst(
+      _v2.set(arenaX, groundHeightAt(arenaX, arenaZ, 'alba') + 1.4, arenaZ),
+      26,
+      0xff6b42,
+      6.8,
+      1.15
+    );
     this.setSubtitle(
       'ARANEL',
-      '¡Emboscada en el Cañón del Norte! ¡El Caudillo Korvak y su banda custodian el rastro de Nadia!',
+      '¡Emboscada en el Cañón! Oleada 1/2: ¡Duendecillos ágiles bloquean la subida al Mirador!',
       'crimson',
-      4.6
+      4.8
     );
     this.emitHud();
+    this.triggerAutoSave();
+  }
+
+  /** Etapa 4 · Oleada 2/2: Grupo reforzado + Centinela Korvak (enemigo pesado de 340 PS) */
+  private spawnAct1AmbushWave2(): void {
+    this.ambushSpawned = true;
+    this.act1Progress.ambushWave = 2;
+    this.act1Progress.ambushWave1Cleared = true;
+    const arenaX = -8.0;
+    const arenaZ = -138.0;
+
+    // Breather reward between Wave 1 and Wave 2
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 20);
+    this.spawnBrillanoBurst(this.playerPos.x, this.playerPos.z - 2.2, 4);
+
+    this.spawnGoblin('chaser', arenaX - 7.0, arenaZ + 7.5, 'ambush');
+    this.spawnGoblin('chaser', arenaX + 7.0, arenaZ + 7.5, 'ambush');
+    this.spawnGoblin('ranged', arenaX - 10.5, arenaZ - 3.5, 'ambush');
+    this.spawnGoblin('brute', arenaX + 7.5, arenaZ - 1.5, 'ambush');
+    // Heavy Sentinel Mini-Boss: Centinela Korvak (340 HP)
+    this.spawnGoblin('brute', arenaX, arenaZ - 4.0, 'chief', true);
+
+    this.audio.playDrevonRoar();
+    this.trauma = Math.min(1, this.trauma + 0.52);
+    this.spawnParticleBurst(
+      _v2.set(arenaX, groundHeightAt(arenaX, arenaZ, 'alba') + 1.6, arenaZ),
+      32,
+      0xff4258,
+      7.4,
+      1.25
+    );
+    this.setSubtitle(
+      'ARANEL',
+      '¡Oleada 2/2! ¡Llega un grupo reforzado liderado por el Centinela Korvak! ¡Usa el báculo y esquiva sus golpes!',
+      'crimson',
+      5.2
+    );
+    this.emitHud();
+    this.triggerAutoSave();
   }
 
   private spawnHighlightedRelic(): void {
@@ -1723,18 +1847,22 @@ export class GameEngine {
     if (res.advanced) {
       this.act1Progress.tramo = res.nextTramo;
       this.syncAct1ZoneGates(!silent);
+      if (res.nextTramo === 5) {
+        if (!this.act1Progress.relicCollected) this.spawnHighlightedRelic();
+        if (!this.act1Progress.nadiaClueFound) this.revealNadiaClue(false);
+      }
       if (!silent) {
         if (res.nextTramo === 2) {
           this.setSubtitle(
             'ARANEL',
-            '¡El sello del paso hacia la Zona 2 se ha abierto! Seguiré el sendero al norte hasta el Campamento del Mercader.',
+            '¡El sello hacia la Etapa 2 se ha abierto! Seguiré el sendero al norte hasta el Campamento del Mercader.',
             'crimson',
             4.8
           );
         } else if (res.nextTramo === 3) {
           this.setSubtitle(
             'BRAM',
-            '¡Buena compra, Aranel! El paso hacia la Zona 3 (Ruinas del Eco) está abierto. Activa los 3 Cristales del Eco allí.',
+            '¡Excelente elección, Aranel! El paso hacia la Etapa 3 (Ruinas del Eco) ya está abierto. Activa allí los 3 Cristales.',
             'emerald',
             5.0
           );
@@ -1742,9 +1870,16 @@ export class GameEngine {
           this.spawnBrillanoBurst(this.playerPos.x, this.playerPos.z - 2.0, 5);
           this.setSubtitle(
             'NARRADOR',
-            'Los 3 Cristales del Eco resuenan al unísono... ¡El sello del Cañón del Norte (Zona 4) se ha abierto!',
+            'Los 3 Cristales del Eco resuenan al unísono... ¡El sello del Cañón (Etapa 4) se ha abierto!',
             'cyan',
             5.0
+          );
+        } else if (res.nextTramo === 5) {
+          this.setSubtitle(
+            'ARANEL',
+            '¡Las 2 oleadas y el Centinela Korvak han caído! El sello carmesí del Mirador (Etapa 5) se abre ante mí.',
+            'gold',
+            5.2
           );
         }
       }
@@ -1759,9 +1894,9 @@ export class GameEngine {
       this.audio.playBrillanoCollect();
       this.setSubtitle(
         'ARANEL',
-        '¡He recuperado la Reliquia del Alba y el rastro de Nadia! El paso hacia las Mazmorras de Piedra Viva está abierto.',
+        '¡He hallado el rastro de Nadia en el Mirador del Alba! Mi progreso está guardado: el camino a las Mazmorras de Piedra Viva espera.',
         'gold',
-        5.0
+        5.4
       );
       this.triggerAutoSave();
       this.emitHud();
@@ -1793,7 +1928,11 @@ export class GameEngine {
     this.announcedZones.add(getAct1ZoneAtZ(spawnZ));
 
     if (this.albaBackdropGroup) {
-      this.albaBackdropGroup.position.set(this.playerPos.x * 0.65, 0, this.playerPos.z * 0.65);
+      this.albaBackdropGroup.position.set(
+        this.playerPos.x * 0.72,
+        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        this.playerPos.z * 0.72
+      );
     }
 
     if (this.brillanos.length === 0 && this.goblins.length === 0 && this.crystalSwitches.length === 0) {
@@ -1821,23 +1960,30 @@ export class GameEngine {
       if (this.act1Progress.tramo === 1) {
         this.setSubtitle(
           'ARANEL',
-          'Nadia... Drevon se la llevó hacia el norte. Despejaré los duendecillos del Claro del Despertar y recogeré los Brillanos caídos.',
+          'Nadia... Drevon se la llevó hacia el norte. Recorreré el Claro del Despertar, venceré a las patrullas y reuniré los Brillanos caídos.',
           'crimson',
           4.8
         );
       } else if (this.act1Progress.tramo === 2) {
         this.setSubtitle(
           'BRAM',
-          '¡Bienvenido a la Zona 2: Campamento del Mercader! Acércate a mi puesto para invertir tus Brillanos en mejoras.',
+          '¡Bienvenido a la Etapa 2: Campamento del Mercader! Habla conmigo para invertir tus Brillanos en mejoras y abrir el paso a las Ruinas.',
           'emerald',
-          4.6
+          4.8
         );
       } else if (this.act1Progress.tramo === 3) {
         this.setSubtitle(
           'ARANEL',
-          'He llegado a la Zona 3: Sendero de las Ruinas. Si activo los 3 Cristales del Eco, se abrirá el paso al Cañón del Norte.',
+          'Etapa 3: Ruinas del Eco. Debo escalar las plataformas y activar los 3 Cristales del Eco repartidos por la zona.',
           'crimson',
-          4.6
+          4.8
+        );
+      } else if (this.act1Progress.tramo === 5) {
+        this.setSubtitle(
+          'ARANEL',
+          'Etapa 5: El Mirador del Alba está frente a mí. Subiré hasta la cima para inspeccionar el rastro luminoso de Nadia.',
+          'gold',
+          4.8
         );
       }
     }
@@ -1951,6 +2097,7 @@ export class GameEngine {
 
   private inspectNadiaClue(): void {
     if (this.act1Progress.nadiaClueFound) return;
+    if (this.act1Progress.tramo < 5 || !this.act1Progress.ambushDefeated) return;
     this.act1Progress.nadiaClueFound = true;
     if (this.nadiaClueMesh) {
       this.actorGroup.remove(this.nadiaClueMesh);
@@ -1958,17 +2105,21 @@ export class GameEngine {
     }
     this.audio.playBrillanoCollect();
     this.spawnParticleBurst(
-      _v2.set(ACT1_NADIA_CLUE_POS.x, surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999) + 1.0, ACT1_NADIA_CLUE_POS.z),
-      22,
+      _v2.set(
+        ACT1_NADIA_CLUE_POS.x,
+        surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999) + 1.0,
+        ACT1_NADIA_CLUE_POS.z
+      ),
+      26,
       0x62f2ff,
-      5.5,
-      1.0
+      5.8,
+      1.05
     );
     this.setSubtitle(
       'ARANEL',
-      '¡Es un trozo de la capa de Nadia y su broche! Dejó una señal hacia el Arco del Norte... ¡Voy tras ella!',
+      '¡Es el broche y un trozo de la capa de Nadia! Dejó esta marca en el Mirador señalando hacia las Mazmorras de Piedra Viva...',
       'cyan',
-      4.8
+      5.2
     );
     this.checkAct1Progression(false);
   }
@@ -2051,7 +2202,7 @@ export class GameEngine {
       0.95
     );
 
-    if (this.worldId === 'alba' && this.phase === 'act1_playing') {
+    if (this.worldId === 'alba' && this.phase === 'act1_playing' && this.act1Progress.tramo >= 2) {
       this.act1Progress.campVisited = true;
       this.act1Progress.shopPurchasedInCamp = true;
       this.checkAct1Progression(false);
@@ -2080,7 +2231,7 @@ export class GameEngine {
       worldId: isAct1 ? 'alba' : 'sanctuary',
       actNumber: isAct1 ? 1 : 0,
       actTitle: isAct1
-        ? `Acto I · Tramo ${this.act1Progress.tramo}/4 (${tramoMeta.shortTitle})`
+        ? `Acto I · Etapa ${this.act1Progress.tramo}/${ACT1_TOTAL_STAGES} (${tramoMeta.shortTitle})`
         : `Prólogo · Fase ${this.drevonPhase}/4`,
       brillanos: this.brillanosCount,
       elixirs: this.elixirsCount,
@@ -2120,7 +2271,7 @@ export class GameEngine {
   private castStaffBolt(): void {
     if (this.staffCooldown > 0) return;
     this.activeWeapon = 'staff';
-    this.staffCooldown = 0.48;
+    this.staffCooldown = 0.62;
     this.staffCastAnimTimer = 0.36; // dynamic 3D staff thrust & spell-casting animation!
     this.audio.playStaffCast();
 
@@ -2160,7 +2311,7 @@ export class GameEngine {
 
   private castWhirlwindSpecial(): void {
     if (this.specialCooldown > 0 || this.stamina < 30) return;
-    this.specialCooldown = 2.6;
+    this.specialCooldown = 3.2;
     this.stamina = Math.max(0, this.stamina - 30);
     this.activeWeapon = 'sword';
     this.audio.playSwordSlash(3);
@@ -2248,6 +2399,16 @@ export class GameEngine {
 
   private activateCrystalSwitch(sw: CrystalSwitchEntity): void {
     if (sw.activated) return;
+    // Hard progression guard: Echo Crystals cannot be activated prematurely before Etapa 3
+    if (this.act1Progress.tramo < 3) {
+      this.setSubtitle(
+        'NARRADOR',
+        'Debes completar la Etapa 2 en el Campamento antes de activar los Cristales del Eco.',
+        'gold',
+        3.2
+      );
+      return;
+    }
     sw.activated = true;
     const mat = sw.ref.crystalMesh.material as THREE.MeshStandardMaterial;
     mat.color.setHex(0x62f2ff);
@@ -2280,7 +2441,7 @@ export class GameEngine {
       const remaining = ACT1_PUZZLE_SWITCHES_TOTAL - this.act1Progress.puzzleSwitchesActivated;
       this.setSubtitle(
         'ARANEL',
-        `¡Cristal del Eco activado (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL})! Faltan ${remaining} para abrir el paso al Cañón del Norte.`,
+        `¡Cristal del Eco activado (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL})! Faltan ${remaining} para abrir el sello del Cañón.`,
         'cyan',
         3.6
       );
@@ -2315,8 +2476,8 @@ export class GameEngine {
       g.koTimer = 0.48;
       g.rig.telegraphRing.visible = false;
       this.defeatedEnemies++;
-      // Every defeated enemy drops Brillano coins scaled by archetype (or huge burst for Caudillo Korvak!)
-      const dropCount = g.isBoss ? 12 : getEnemyBrillanoDropCount(g.variant);
+      // Every defeated enemy drops Brillano coins scaled by archetype (or huge burst for Centinela Korvak!)
+      const dropCount = g.isBoss ? 14 : getEnemyBrillanoDropCount(g.variant);
       this.spawnBrillanoBurst(g.pos.x, g.pos.z, dropCount);
 
       if (this.phase === 'act1_playing') {
@@ -2328,17 +2489,16 @@ export class GameEngine {
           const ambushLeft = this.goblins.filter(
             (other) => other.state !== 'ko' && (other.tag === 'ambush' || other.tag === 'chief')
           ).length;
-          if (ambushLeft === 0 && !this.act1Progress.ambushDefeated) {
-            this.act1Progress.ambushDefeated = true;
-            this.spawnHighlightedRelic();
-            this.revealNadiaClue(false);
-            this.setSubtitle(
-              'ARANEL',
-              '¡Emboscada vencida! ¡El Caudillo Korvak ha caído! Recoge la Reliquia del Alba y examina el rastro de Nadia ante el Arco del Norte.',
-              'gold',
-              5.0
-            );
-            this.triggerAutoSave();
+          if (ambushLeft === 0) {
+            if (this.act1Progress.ambushWave === 1 && !this.act1Progress.ambushWave1Cleared) {
+              // Wave 1 cleared -> trigger Wave 2 reinforced group + Centinela Korvak!
+              this.spawnAct1AmbushWave2();
+            } else if (!this.act1Progress.ambushDefeated) {
+              // Wave 2 cleared -> unlock crimson Gate 4-5 & advance to Etapa 5 (Mirador del Rastro de Nadia)!
+              this.act1Progress.ambushWave1Cleared = true;
+              this.act1Progress.ambushDefeated = true;
+              this.checkAct1Progression(false);
+            }
           }
         }
       } else if (this.phase === 'prologue_battle' && this.drevonShieldActive) {
@@ -2587,11 +2747,15 @@ export class GameEngine {
     }
   }
 
-  /** Animates Act I landmarks (Bram's camp, 3 Crystal Switches, Zone Gates, Nadia's clue, Reliquia del Alba) & prompts */
+  /** Animates Act I landmarks (Bram's camp, 3 Crystal Switches, 4 Barrier Gates, Nadia's clue, Reliquia del Alba) & prompts */
   private updateAct1World(dt: number, time: number): void {
-    // 0. Keep distant alpine horizon & sky dome smoothly centered around the player along the 260m corridor
+    // 0. Keep distant alpine horizon & sky dome smoothly centered around the player along the ~440m ascending valley
     if (this.albaBackdropGroup) {
-      this.albaBackdropGroup.position.set(this.playerPos.x * 0.65, 0, this.playerPos.z * 0.65);
+      this.albaBackdropGroup.position.set(
+        this.playerPos.x * 0.72,
+        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        this.playerPos.z * 0.72
+      );
     }
 
     // Animate locked zone gate seal crystals
@@ -2602,30 +2766,37 @@ export class GameEngine {
       }
     }
 
-    // Announce entering each physical zone once when crossing its threshold
+    // Announce entering each physical stage once when crossing its threshold
     const currentZone = getAct1ZoneAtZ(this.playerPos.z);
     if (!this.announcedZones.has(currentZone)) {
       this.announcedZones.add(currentZone);
       if (currentZone === 2) {
         this.setSubtitle(
           'BRAM',
-          '¡Has llegado a la Zona 2: Campamento del Mercader! Acércate a mi puesto para invertir tus Brillanos.',
+          '¡Has llegado a la Etapa 2: Campamento del Mercader! Acércate a mi puesto para invertir tus Brillanos.',
           'emerald',
-          4.4
+          4.6
         );
       } else if (currentZone === 3) {
         this.setSubtitle(
           'ARANEL',
-          'Zona 3: Sendero de las Ruinas. Debo trepar las plataformas y activar los 3 Cristales del Eco.',
+          'Etapa 3: Ruinas del Eco. Debo escalar las plataformas y activar los 3 Cristales del Eco.',
           'cyan',
-          4.4
+          4.6
         );
       } else if (currentZone === 4) {
         this.setSubtitle(
           'ARANEL',
-          'Zona 4: Cañón de la Emboscada. ¡El Arco del Norte y el rastro de Nadia están justo delante!',
+          'Etapa 4: El Cañón del Alba. Algo acecha entre las rocas... ¡debo estar preparado para combatir!',
           'crimson',
-          4.4
+          4.6
+        );
+      } else if (currentZone === 5) {
+        this.setSubtitle(
+          'ARANEL',
+          'Etapa 5: Ascenso al Mirador del Alba. ¡Arriba resplandece el rastro de Nadia ante el Arco del Norte!',
+          'gold',
+          4.8
         );
       }
     }
@@ -2734,14 +2905,15 @@ export class GameEngine {
       this.emitHud();
     }
 
-    // 6. Trigger Zona 4 northern canyon ambush once player crosses z < ACT1_AMBUSH_TRIGGER_Z
+    // 6. Trigger Etapa 4 Canyon 2-Wave Ambush once player crosses z < ACT1_AMBUSH_TRIGGER_Z
     if (
       this.act1Progress.tramo === 4 &&
       !this.ambushSpawned &&
+      this.act1Progress.ambushWave === 0 &&
       !this.act1Progress.ambushDefeated &&
       this.playerPos.z < ACT1_AMBUSH_TRIGGER_Z
     ) {
-      this.spawnAct1Ambush();
+      this.spawnAct1AmbushWave1();
     }
   }
 
@@ -3141,7 +3313,7 @@ export class GameEngine {
       this.isGrounded = false;
     }
 
-    // Expose lightweight read-only state for automated verification of zones & solid collision behavior
+    // Expose lightweight read-only state for automated verification of stages, elevation & solid collisions
     (window as unknown as Record<string, unknown>).__ARANEL_STATE__ = {
       phase: this.phase,
       worldId: this.worldId,
@@ -3150,6 +3322,8 @@ export class GameEngine {
       z: Number(this.playerPos.z.toFixed(2)),
       zone: this.worldId === 'alba' ? getAct1ZoneAtZ(this.playerPos.z) : 0,
       tramo: this.act1Progress.tramo,
+      ambushWave: this.act1Progress.ambushWave,
+      aliveGoblins: this.getAliveGoblinCount(),
       collided: this.lastPlayerCollided,
       brillanos: this.brillanosCount,
       hp: Math.round(this.playerHp),
@@ -3640,13 +3814,13 @@ export class GameEngine {
       const dz = this.playerPos.z - g.pos.z;
       const dist = Math.hypot(dx, dz);
 
-      // Zone leashing in Act I's 260m corridor so distant zones' enemies wait inside their own zone!
+      // Stage leashing in Act I's ~440m corridor so distant stages' patrols wait inside their own area!
       const aggroRange =
         this.phase === 'prologue_battle'
           ? 999
           : g.tag === 'ambush' || g.tag === 'chief'
-          ? 44
-          : 25;
+          ? 54
+          : 28;
 
       const ringMat = g.rig.telegraphRing.material as THREE.MeshBasicMaterial;
       if (dist > aggroRange) {
@@ -3702,16 +3876,17 @@ export class GameEngine {
             this.projectiles.push({
               mesh,
               pos: start,
-              vel: dir.multiplyScalar(11.5),
+              vel: dir.multiplyScalar(11.8),
               fromPlayer: false,
-              damage: 9,
+              damage: 10,
               life: 2.0,
             });
           } else {
             g.vel.x = (dx / Math.max(0.1, dist)) * 6.5;
             g.vel.z = (dz / Math.max(0.1, dist)) * 6.5;
-            if (dist <= (g.variant === 'brute' ? 2.9 : 2.35)) {
-              this.damagePlayer(g.variant === 'brute' ? 14 : 9);
+            if (dist <= (g.isBoss ? 3.2 : g.variant === 'brute' ? 2.9 : 2.35)) {
+              const meleeDmg = g.isBoss ? 22 : g.variant === 'brute' ? 17 : 11;
+              this.damagePlayer(meleeDmg);
             }
           }
         }
@@ -4101,28 +4276,31 @@ export class GameEngine {
       objectiveTitle = 'Prólogo · El Secuestro de Nadia';
       objectiveDetail = '¡Drevon escapa hacia las Tierras Fracturadas!';
     } else if (this.phase === 'act1_wakeup') {
-      objectiveTitle = 'Zona 1/4 · Claro del Despertar';
+      objectiveTitle = 'Etapa 1/5 · Despertar y Reconocimiento';
       objectiveDetail = 'Despiertas en el Claro del Alba...';
     } else if (this.phase === 'act1_playing' || this.phase === 'act1_complete') {
       objectiveTitle = tramoMeta.objectiveTitle;
       if (this.act1Progress.tramo === 1) {
         const eDone = Math.min(ACT1_TRAMO1_ENEMIES_TARGET, this.act1Progress.tramo1EnemiesDefeated);
         const bDone = Math.min(ACT1_TRAMO1_BRILLANOS_TARGET, this.act1Progress.tramo1BrillanosCollected);
-        objectiveDetail = `Despeja duendecillos (${eDone}/${ACT1_TRAMO1_ENEMIES_TARGET}) y recoge Brillanos (${bDone}/${ACT1_TRAMO1_BRILLANOS_TARGET}) para abrir el paso`;
+        objectiveDetail = `Despeja patrullas (${eDone}/${ACT1_TRAMO1_ENEMIES_TARGET}) y reúne Brillanos (${bDone}/${ACT1_TRAMO1_BRILLANOS_TARGET}) para abrir el paso`;
       } else if (this.act1Progress.tramo === 2) {
-        objectiveDetail = 'Avanza al norte hasta el Campamento del Mercader y compra 1 mejora con Bram';
+        objectiveDetail = 'Llega al Campamento, habla con Bram y adquiere al menos 1 mejora o suministro';
       } else if (this.act1Progress.tramo === 3) {
-        objectiveDetail = `Explora las Ruinas del Eco y activa los Cristales (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL}) para abrir el Cañón`;
-      } else if (!this.act1Progress.ambushDefeated) {
-        objectiveDetail = this.ambushSpawned
-          ? `Vence al Caudillo Korvak y su emboscada en el Cañón (${ambushRemaining} restantes)`
-          : 'Cruza el sello abierto hacia la Zona 4: Cañón de la Emboscada';
-      } else if (!this.act1Progress.relicCollected || !this.act1Progress.nadiaClueFound) {
-        const relicDone = this.act1Progress.relicCollected ? '✓' : '○';
-        const clueDone = this.act1Progress.nadiaClueFound ? '✓' : '○';
-        objectiveDetail = `Reliquia del Alba (${relicDone}) · Rastro de Nadia (${clueDone}) ante el Arco del Norte`;
+        objectiveDetail = `Explora las Ruinas y activa los 3 Cristales del Eco (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL}) para abrir el Cañón`;
+      } else if (this.act1Progress.tramo === 4) {
+        if (!this.ambushSpawned) {
+          objectiveDetail = 'Cruza el sello abierto hacia el Cañón del Alba (Etapa 4)';
+        } else if (this.act1Progress.ambushWave === 1 && !this.act1Progress.ambushWave1Cleared) {
+          objectiveDetail = `Emboscada · Oleada 1/2: derrota a los duendecillos ágiles (${ambushRemaining} restantes)`;
+        } else {
+          objectiveDetail = `Emboscada · Oleada 2/2: derrota al grupo reforzado y al Centinela Korvak (${ambushRemaining} restantes)`;
+        }
+      } else if (!this.act1Progress.nadiaClueFound) {
+        const relicDone = this.act1Progress.relicCollected ? '✓' : 'opcional';
+        objectiveDetail = `Sube al Mirador del Alba e inspecciona el rastro de Nadia (Reliquia: ${relicDone})`;
       } else {
-        objectiveDetail = '¡Hora 1 completada! Siguiente etapa: Mazmorras de Piedra Viva';
+        objectiveDetail = '¡Hora 1 completada! Progreso guardado rumbo a las Mazmorras de Piedra Viva';
       }
     }
 
@@ -4142,7 +4320,7 @@ export class GameEngine {
       act1EnemiesTarget: this.act1EnemiesTarget,
       act1EnemiesDefeated: this.act1EnemiesDefeated,
       act1Tramo: this.act1Progress.tramo,
-      act1TramoLabel: `Tramo ${this.act1Progress.tramo}/4 · ${tramoMeta.timeBracket}`,
+      act1TramoLabel: `Etapa ${this.act1Progress.tramo}/${ACT1_TOTAL_STAGES} · ${tramoMeta.timeBracket}`,
       act1Progress: { ...this.act1Progress },
       isCrouching: this.isCrouching,
       isLockedOn: this.isLockedOn,
@@ -4155,7 +4333,7 @@ export class GameEngine {
       waveEnemiesRemaining: waveLeft,
       waveEnemiesTotal: this.waveEnemiesTotal,
       showBossBar: this.phase === 'prologue_battle' && this.drevonPresent,
-      bossName: chiefGoblin ? 'CAUDILLO KORVAK' : '',
+      bossName: chiefGoblin ? 'CENTINELA KORVAK' : '',
       bossHp: chiefGoblin ? Math.max(0, Math.round(chiefGoblin.hp)) : 0,
       bossMaxHp: chiefGoblin ? chiefGoblin.maxHp : 1,
       showMiniBossBar: Boolean(chiefGoblin),

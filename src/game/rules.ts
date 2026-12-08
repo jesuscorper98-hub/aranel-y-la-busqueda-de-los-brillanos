@@ -22,8 +22,9 @@ export const DEFAULT_UPGRADES: PlayerUpgrades = {
 };
 
 export const MAX_ELIXIRS = 5;
-export const ACT1_TRAMO1_ENEMIES_TARGET = 4;
-export const ACT1_TRAMO1_BRILLANOS_TARGET = 4;
+export const ACT1_TOTAL_STAGES = 5;
+export const ACT1_TRAMO1_ENEMIES_TARGET = 6;
+export const ACT1_TRAMO1_BRILLANOS_TARGET = 6;
 export const ACT1_PUZZLE_SWITCHES_TOTAL = 3;
 
 export const DEFAULT_ACT1_PROGRESS: Act1ProgressData = {
@@ -33,9 +34,11 @@ export const DEFAULT_ACT1_PROGRESS: Act1ProgressData = {
   campVisited: false,
   shopPurchasedInCamp: false,
   puzzleSwitchesActivated: 0,
-  nadiaClueFound: false,
+  ambushWave: 0,
+  ambushWave1Cleared: false,
   ambushDefeated: false,
   relicCollected: false,
+  nadiaClueFound: false,
 };
 
 export interface Act1TramoMeta {
@@ -48,27 +51,33 @@ export interface Act1TramoMeta {
 export const ACT1_TRAMO_META: Record<Act1Tramo, Act1TramoMeta> = {
   1: {
     tramo: 1,
-    timeBracket: '0:00 – 0:15',
-    shortTitle: 'Claro del Despertar',
-    objectiveTitle: 'Zona 1/4 · Claro del Despertar',
+    timeBracket: '0:00 – 0:12',
+    shortTitle: 'Despertar y Reconocimiento',
+    objectiveTitle: 'Etapa 1/5 · Despertar y Reconocimiento',
   },
   2: {
     tramo: 2,
-    timeBracket: '0:15 – 0:30',
-    shortTitle: 'Campamento del Mercader',
-    objectiveTitle: 'Zona 2/4 · Campamento del Mercader',
+    timeBracket: '0:12 – 0:24',
+    shortTitle: 'Campamento y Mejora',
+    objectiveTitle: 'Etapa 2/5 · Campamento y Mejora',
   },
   3: {
     tramo: 3,
-    timeBracket: '0:30 – 0:45',
-    shortTitle: 'Sendero de las Ruinas y Puzle',
-    objectiveTitle: 'Zona 3/4 · Sendero de las Ruinas y Puzle',
+    timeBracket: '0:24 – 0:38',
+    shortTitle: 'Ruinas y Puzle de 3 Cristales',
+    objectiveTitle: 'Etapa 3/5 · Ruinas y Puzle de 3 Cristales',
   },
   4: {
     tramo: 4,
-    timeBracket: '0:45 – 1:00',
-    shortTitle: 'Cañón de la Emboscada y Rastro de Nadia',
-    objectiveTitle: 'Zona 4/4 · Cañón de la Emboscada y Rastro de Nadia',
+    timeBracket: '0:38 – 0:52',
+    shortTitle: 'Cañón · Emboscada (2 Oleadas)',
+    objectiveTitle: 'Etapa 4/5 · Cañón y Emboscada (2 Oleadas)',
+  },
+  5: {
+    tramo: 5,
+    timeBracket: '0:52 – 1:00',
+    shortTitle: 'Mirador del Rastro de Nadia',
+    objectiveTitle: 'Etapa 5/5 · Mirador del Rastro de Nadia',
   },
 };
 
@@ -82,27 +91,29 @@ export interface Act1PlatformSpec {
   climbable?: boolean;
 }
 
-/** Walkable & climbable solid stone platforms spread across Zona 3 (Sendero de las Ruinas) */
+/** Walkable & climbable solid stone platforms spread widely across Etapa 3 (Ruinas del Eco) */
 export const ACT1_PLATFORMS: Act1PlatformSpec[] = [
-  { id: 'step_1', x: 11.5, z: -26.0, width: 4.4, depth: 4.4, topY: 1.25, climbable: true },
-  { id: 'step_2', x: 16.2, z: -33.5, width: 4.6, depth: 4.6, topY: 2.35, climbable: true },
-  { id: 'step_3', x: 14.5, z: -42.5, width: 5.0, depth: 5.0, topY: 3.45, climbable: true },
-  { id: 'west_ledge', x: -10.5, z: -48.5, width: 4.8, depth: 4.8, topY: 1.65, climbable: true },
-  { id: 'ruin_plinth', x: 4.5, z: -58.5, width: 5.2, depth: 4.8, topY: 1.35, climbable: true },
+  { id: 'step_1', x: 18.0, z: -2.0, width: 4.8, depth: 4.8, topY: 1.25, climbable: true },
+  { id: 'step_2', x: 24.5, z: -13.0, width: 4.8, depth: 4.8, topY: 2.35, climbable: true },
+  { id: 'step_3', x: 23.0, z: -26.5, width: 5.4, depth: 5.4, topY: 3.45, climbable: true },
+  { id: 'west_step', x: -3.5, z: -31.5, width: 4.6, depth: 4.6, topY: 1.3, climbable: true },
+  { id: 'west_ledge', x: -9.5, z: -44.5, width: 5.4, depth: 5.4, topY: 2.4, climbable: true },
+  { id: 'ruin_plinth', x: 10.0, z: -58.0, width: 5.6, depth: 5.2, topY: 1.45, climbable: true },
 ];
 
-export const ACT1_ZONE1_SPAWN = { x: 0.0, z: 108.0 };
-export const ACT1_GATE_1_2_POS = { x: -2.0, z: 54.0 };
-export const ACT1_CAMP_POS = { x: -14.0, z: 22.0 };
-export const ACT1_GATE_2_3_POS = { x: -1.5, z: -6.0 };
-export const ACT1_GATE_3_4_POS = { x: 0.0, z: -80.0 };
-export const ACT1_AMBUSH_TRIGGER_Z = -95.0;
-export const ACT1_RELIC_POS = { x: 0.0, z: -124.0 };
-export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -132.0 };
-export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -139.0 };
+export const ACT1_ZONE1_SPAWN = { x: 0.0, z: 202.0 };
+export const ACT1_GATE_1_2_POS = { x: -14.0, z: 114.0 };
+export const ACT1_CAMP_POS = { x: -24.0, z: 72.0 };
+export const ACT1_GATE_2_3_POS = { x: -6.0, z: 32.0 };
+export const ACT1_GATE_3_4_POS = { x: 2.0, z: -84.0 };
+export const ACT1_AMBUSH_TRIGGER_Z = -104.0;
+export const ACT1_GATE_4_5_POS = { x: -2.0, z: -172.0 };
+export const ACT1_RELIC_POS = { x: 0.0, z: -202.0 };
+export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -214.0 };
+export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -224.0 };
 
-export const ALBA_MIN_Z = -140.0;
-export const ALBA_MAX_Z = 116.0;
+export const ALBA_MIN_Z = -226.0;
+export const ALBA_MAX_Z = 212.0;
 
 export interface CircleCollider {
   id: string;
@@ -335,27 +346,35 @@ export function computeExposureFromBrightness(brightness: number): number {
 }
 
 /**
- * Piecewise-smooth 4-zone canyon cross-section for Act I (El Claro del Alba):
- * Defines 4 physically separated clearings connected by narrow rocky passes along Z (+116 -> -140).
+ * Piecewise-smooth 5-stage winding canyon cross-section for Act I (El Claro del Alba):
+ * Spans ~440 meters (z: +212 -> -226) with sinuous S-curves, side exploration coves,
+ * and narrow rocky passes sealed by 4 runic barrier gates.
  */
 export function getAlbaCorridorCrossSection(z: number): { centerX: number; halfWidth: number } {
   const controlPoints: Array<[number, number, number]> = [
     // [z, centerX, halfWidth]
-    [122, 0, 18],
-    [108, 0, 22], // Zona 1: Claro del Despertar
-    [66, 0, 21],
-    [54, -2, 7.6], // Paso 1 -> 2 (Gate 1-2)
-    [42, -7, 19], // Zona 2: Campamento del Mercader
-    [22, -8, 21],
-    [4, -6, 18],
-    [-6, -1.5, 7.6], // Paso 2 -> 3 (Gate 2-3)
-    [-18, 4, 21], // Zona 3: Sendero de las Ruinas y Puzle
-    [-44, 4, 24],
-    [-68, 2, 20],
-    [-80, 0, 7.6], // Paso 3 -> 4 (Gate 3-4)
-    [-94, 0, 21], // Zona 4: Cañón de la Emboscada y Rastro de Nadia
-    [-122, 0, 23],
-    [-144, 0, 18],
+    [220, 0, 20],
+    [202, 0, 24], // Etapa 1: Claro del Despertar (spawn)
+    [172, -10, 28], // Western boulder glen detour
+    [146, 6, 28], // Eastern woodland cove detour
+    [126, -8, 22], // Camp approach clearing
+    [114, -14, 7.2], // Paso 1 -> 2 (Gate 1-2)
+    [98, -18, 24], // Etapa 2: Campamento del Mercader
+    [72, -18, 26], // Bram's highland camp glade
+    [48, -14, 22],
+    [32, -6, 7.2], // Paso 2 -> 3 (Gate 2-3)
+    [16, 10, 26], // Etapa 3: Ruinas del Eco (entrance)
+    [-20, 12, 30], // Wide ruined courtyard + eastern platforms
+    [-46, 6, 28], // Western ledge wing & plinth
+    [-70, 4, 22],
+    [-84, 2, 7.2], // Paso 3 -> 4 (Gate 3-4)
+    [-102, -4, 24], // Etapa 4: Cañón de la Emboscada (2 Oleadas)
+    [-132, -8, 28], // Broad canyon battle arena
+    [-158, -6, 22],
+    [-172, -2, 7.2], // Paso 4 -> 5 (Gate 4-5)
+    [-190, 0, 20], // Etapa 5: Ascenso al Mirador del Alba
+    [-214, 0, 24], // Elevated Mirador del Rastro de Nadia
+    [-232, 0, 18],
   ];
 
   if (z >= controlPoints[0][0]) {
@@ -377,15 +396,25 @@ export function getAlbaCorridorCrossSection(z: number): { centerX: number; halfW
       };
     }
   }
-  return { centerX: 0, halfWidth: 20 };
+  return { centerX: 0, halfWidth: 22 };
 }
 
-/** Identifies which physical Act I zone a Z coordinate belongs to */
+/** Identifies which physical Act I stage (1..5) a Z coordinate belongs to */
 export function getAct1ZoneAtZ(z: number): Act1Tramo {
-  if (z > 54) return 1;
-  if (z > -6) return 2;
-  if (z > -80) return 3;
-  return 4;
+  if (z > ACT1_GATE_1_2_POS.z) return 1;
+  if (z > ACT1_GATE_2_3_POS.z) return 2;
+  if (z > ACT1_GATE_3_4_POS.z) return 3;
+  if (z > ACT1_GATE_4_5_POS.z) return 4;
+  return 5;
+}
+
+/** Smooth valley base elevation rising across the 5 stages up to the elevated Stage 5 Mirador (+11m) */
+export function getAlbaBaseElevation(z: number): number {
+  const stepCamp = smoothstep(120, 96, z) * 2.2;
+  const stepRuins = smoothstep(38, 12, z) * 1.8;
+  const stepCanyon = smoothstep(-78, -104, z) * 1.8;
+  const stepMirador = smoothstep(-168, -206, z) * 5.6;
+  return stepCamp + stepRuins + stepCanyon + stepMirador;
 }
 
 export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
@@ -393,7 +422,6 @@ export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
   const dist = Math.sqrt(distSq);
 
   if (worldId === 'sanctuary') {
-    // Flat central sanctuary clearing (radius 18m) transitioning smoothly into rolling hills
     const clearingBlend = smoothstep(16, 36, dist);
     const undulation =
       Math.sin(x * 0.085) * Math.cos(z * 0.085) * 2.4 +
@@ -402,30 +430,33 @@ export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
     return clearingBlend * (undulation + 0.6) + outerRim;
   }
 
-  // Act I: 4 physically separated zones connected by forested canyons (~260m corridor)
+  // Act I: ~440m 5-stage ascending winding valley framed by steep rocky canyon walls
   const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
   const lateralExcess = Math.max(0, Math.abs(x - centerX) - halfWidth);
   const southExcess = Math.max(0, z - (ALBA_MAX_Z + 2));
   const northExcess = Math.max(0, ALBA_MIN_Z - 2 - z);
   const cliffFactor = Math.max(lateralExcess, southExcess, northExcess);
-  const canyonCliff = smoothstep(0, 14, cliffFactor) * 14.5;
+  const canyonCliff = smoothstep(0, 15, cliffFactor) * 16.5;
 
-  // Flatten the 4 main gameplay landmarks so camp, ruins, waking clearing & north canyon sit cleanly
+  // Flatten key landmark clearings so spawn, camp, ruin platforms, canyon arena & Mirador sit flush
   const dWake = Math.hypot(x - ACT1_ZONE1_SPAWN.x, z - ACT1_ZONE1_SPAWN.z);
   const dCamp = Math.hypot(x - ACT1_CAMP_POS.x, z - ACT1_CAMP_POS.z);
-  const dRuins = Math.hypot(x - 4, z + 42);
-  const dNorth = Math.hypot(x, z + 124);
+  const dRuins = Math.hypot(x - 10, z + 26);
+  const dCanyon = Math.hypot(x + 8, z + 132);
+  const dMirador = Math.hypot(x - ACT1_NADIA_CLUE_POS.x, z - ACT1_NADIA_CLUE_POS.z);
   const flatFactor =
-    smoothstep(7, 15, dWake) *
-    smoothstep(7, 15, dCamp) *
-    smoothstep(12, 22, dRuins) *
-    smoothstep(10, 20, dNorth);
+    smoothstep(8, 16, dWake) *
+    smoothstep(8, 16, dCamp) *
+    smoothstep(14, 26, dRuins) *
+    smoothstep(14, 24, dCanyon) *
+    smoothstep(10, 18, dMirador);
 
+  const baseElevation = getAlbaBaseElevation(z);
   const gentleUndulation =
-    (Math.sin(x * 0.07 + 0.6) * Math.cos(z * 0.055 - 0.3) * 0.85 +
-      Math.cos((x - z) * 0.038) * 0.42) *
+    (Math.sin(x * 0.055 + 0.6) * Math.cos(z * 0.042 - 0.3) * 1.05 +
+      Math.cos((x - z) * 0.032) * 0.52) *
     flatFactor;
-  return Math.max(0, gentleUndulation * 0.55) + canyonCliff;
+  return baseElevation + Math.max(-0.25, gentleUndulation * 0.6) + canyonCliff;
 }
 
 /** Resolves effective walkable surface height including elevated Act I stone platforms */
@@ -691,6 +722,26 @@ export function getEnemyBrillanoDropCount(variant: 'chaser' | 'ranged' | 'brute'
   return 2;
 }
 
+/**
+ * Balanced enemy durability curve so Act I battles reward dodging, sword/staff weaving,
+ * positioning, and spending Brillanos at Bram's camp instead of instant 2-hit kills.
+ */
+export function getGoblinMaxHp(
+  variant: 'chaser' | 'ranged' | 'brute',
+  worldId: WorldId,
+  isBoss = false
+): number {
+  if (isBoss) return 340;
+  if (worldId === 'alba') {
+    if (variant === 'brute') return 145;
+    if (variant === 'ranged') return 68;
+    return 82;
+  }
+  if (variant === 'brute') return 92;
+  if (variant === 'ranged') return 46;
+  return 52;
+}
+
 export function computeAttackDamage(
   weapon: 'sword' | 'staff' | 'special',
   comboStep: number,
@@ -701,12 +752,12 @@ export function computeAttackDamage(
   const staffMult = 1 + (Math.max(1, upgrades.staffLevel) - 1) * 0.35;
 
   if (weapon === 'special') {
-    return Math.round(28 * ((swordMult + staffMult) * 0.5));
+    return Math.round(24 * ((swordMult + staffMult) * 0.5));
   }
   if (weapon === 'staff') {
-    return Math.round(18 * staffMult);
+    return Math.round(14 * staffMult);
   }
-  const base = comboStep === 3 ? 24 : 15;
+  const base = comboStep === 3 ? 19 : 12;
   const boosted = base * swordMult;
   return Math.round(isCrouching ? boosted * 1.15 : boosted);
 }
@@ -809,13 +860,14 @@ export function getShopItemCurrentCost(itemId: BrillanoShopItemId, upgrades: Pla
   return item.cost;
 }
 
-/** Pure Act I First-Hour 4-Zone progression evaluator */
+/** Pure Act I First-Hour 5-Stage chained milestone evaluator */
 export function evaluateAct1Tramo(progress: Act1ProgressData): {
   nextTramo: Act1Tramo;
   advanced: boolean;
   hour1Complete: boolean;
 } {
   let nextTramo: Act1Tramo = progress.tramo;
+  // Etapa 1 -> 2: Clear woodland patrols & gather scattered Brillanos
   if (
     nextTramo === 1 &&
     progress.tramo1EnemiesDefeated >= ACT1_TRAMO1_ENEMIES_TARGET &&
@@ -823,17 +875,20 @@ export function evaluateAct1Tramo(progress: Act1ProgressData): {
   ) {
     nextTramo = 2;
   }
+  // Etapa 2 -> 3: Visit Bram's camp & purchase at least 1 upgrade or supply
   if (nextTramo === 2 && progress.campVisited && progress.shopPurchasedInCamp) {
     nextTramo = 3;
   }
+  // Etapa 3 -> 4: Activate all 3 Echo Crystal switches in the ruins
   if (nextTramo === 3 && progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL) {
     nextTramo = 4;
   }
-  const hour1Complete =
-    nextTramo === 4 &&
-    progress.ambushDefeated &&
-    progress.relicCollected &&
-    progress.nadiaClueFound;
+  // Etapa 4 -> 5: Clear BOTH canyon ambush waves (Wave 1 agile goblins + Wave 2 reinforced group & Sentinel Korvak)
+  if (nextTramo === 4 && progress.ambushWave1Cleared && progress.ambushDefeated) {
+    nextTramo = 5;
+  }
+  // Etapa 5 -> Complete: Climb to the elevated Mirador & inspect Nadia's clue (with optional relic)
+  const hour1Complete = nextTramo === 5 && progress.ambushDefeated && progress.nadiaClueFound;
   return {
     nextTramo,
     advanced: nextTramo !== progress.tramo,
@@ -888,7 +943,8 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     string,
     unknown
   >;
-  const rawTramo = typeof rawA1.tramo === 'number' ? Math.max(1, Math.min(4, Math.floor(rawA1.tramo))) : 1;
+  const rawTramo =
+    typeof rawA1.tramo === 'number' ? Math.max(1, Math.min(ACT1_TOTAL_STAGES, Math.floor(rawA1.tramo))) : 1;
   const act1Progress: Act1ProgressData = {
     tramo: rawTramo as Act1Tramo,
     tramo1EnemiesDefeated:
@@ -903,9 +959,12 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       typeof rawA1.puzzleSwitchesActivated === 'number'
         ? Math.max(0, Math.min(ACT1_PUZZLE_SWITCHES_TOTAL, Math.floor(rawA1.puzzleSwitchesActivated)))
         : 0,
-    nadiaClueFound: Boolean(rawA1.nadiaClueFound),
+    ambushWave:
+      typeof rawA1.ambushWave === 'number' ? Math.max(0, Math.min(2, Math.floor(rawA1.ambushWave))) : 0,
+    ambushWave1Cleared: Boolean(rawA1.ambushWave1Cleared),
     ambushDefeated: Boolean(rawA1.ambushDefeated),
     relicCollected: Boolean(rawA1.relicCollected),
+    nadiaClueFound: Boolean(rawA1.nadiaClueFound),
   };
 
   return {

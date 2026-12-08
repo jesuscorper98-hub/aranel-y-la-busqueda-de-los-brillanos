@@ -47,13 +47,13 @@ const INITIAL_HUD: HudSnapshot = {
   brillanos: 0,
   elixirs: 0,
   upgrades: { ...DEFAULT_UPGRADES },
-  act1BrillanosTarget: 4,
+  act1BrillanosTarget: 6,
   act1BrillanosCollected: 0,
   defeatedEnemies: 0,
-  act1EnemiesTarget: 4,
+  act1EnemiesTarget: 6,
   act1EnemiesDefeated: 0,
   act1Tramo: 1,
-  act1TramoLabel: 'Tramo 1/4 · 0:00–0:15',
+  act1TramoLabel: 'Etapa 1/5 · 0:00 – 0:12',
   act1Progress: { ...DEFAULT_ACT1_PROGRESS },
   isCrouching: false,
   isLockedOn: false,
@@ -173,14 +173,19 @@ export default function App() {
     engineRef.current = engine;
     engine.setOrientationBlocked(!isLandscapeOrientation(window.innerWidth, window.innerHeight));
 
-    // Support ?autostart=1 (Prologue) and ?autostart=act1 / act1_tramo2..4 (Act I First Hour)
+    // Support ?autostart=1 (Prologue) and ?autostart=act1 / act1_tramo2..5 (Act I First Hour)
     const params = new URLSearchParams(window.location.search);
     const auto = params.get('autostart');
     if (auto === '1') {
       engine.startNewGame(true);
     } else if (auto === 'act1' || auto === 'act1_tramo1') {
       engine.startAct1Direct(1);
-    } else if (auto === 'act1_tramo2' || auto === 'act1_tramo3' || auto === 'act1_tramo4') {
+    } else if (
+      auto === 'act1_tramo2' ||
+      auto === 'act1_tramo3' ||
+      auto === 'act1_tramo4' ||
+      auto === 'act1_tramo5'
+    ) {
       const tramoNum = Number(auto.slice(-1)) as Act1Tramo;
       engine.startAct1Direct(tramoNum);
     }
