@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Pause, FastForward } from 'lucide-react';
+import { Volume2, VolumeX, Pause, FastForward, Shield, ShoppingBag } from 'lucide-react';
 import type { GameSettings, HudSnapshot } from '../game/types';
 
 interface GameHUDProps {
@@ -9,6 +9,7 @@ interface GameHUDProps {
   onTogglePause: () => void;
   onToggleMusic: () => void;
   onSkipCinematic: () => void;
+  onOpenShop: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -18,10 +19,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onTogglePause,
   onToggleMusic,
   onSkipCinematic,
+  onOpenShop,
 }) => {
   if (hud.phase === 'title') return null;
 
-  const totalHearts = 5;
+  const totalHearts = Math.max(5, Math.round(hud.playerMaxHp / 20));
   const hpPerHeart = hud.playerMaxHp / totalHearts;
   const isPlaying = hud.phase === 'prologue_battle' || hud.phase === 'act1_playing';
   const drevonPct = Math.max(0, Math.min(100, (hud.drevonHp / Math.max(1, hud.drevonMaxHp)) * 100));
@@ -55,15 +57,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Main Non-Blocking HUD Layer */}
       <div className="fixed inset-0 z-25 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
-        {/* Top Row: Vitality + Brillanos (Left), Objective + Boss Bar (Center), Utility Icons (Right) */}
+        {/* Top Row: Vitality + Brillano Coins (Left), Objective + 4-Phase Boss Bar (Center), Utility Icons (Right) */}
         <div className="flex items-start justify-between gap-3">
-          {/* Top-Left Cluster: Aranel Vitality Sockets & Brillanos Count */}
+          {/* Top-Left Cluster: Aranel Vitality Hearts & Brillano Coin Pouch */}
           {isPlaying ? (
             <div
-              className="rounded-lg px-3.5 py-2.5 border border-[#e7c572]/35"
-              style={{ backgroundColor: 'rgba(13, 17, 26, 0.78)' }}
+              className="rounded-lg px-3.5 py-2 border border-[#e7c572]/35"
+              style={{ backgroundColor: 'rgba(13, 17, 26, 0.8)' }}
             >
-              <div className="flex items-center gap-1.5" aria-label={`Salud ${hud.playerHp} de ${hud.playerMaxHp}`}>
+              <div className="flex items-center gap-1" aria-label={`Salud ${hud.playerHp} de ${hud.playerMaxHp}`}>
                 {Array.from({ length: totalHearts }).map((_, idx) => {
                   const fullThreshold = (idx + 1) * hpPerHeart;
                   const halfThreshold = idx * hpPerHeart + hpPerHeart * 0.45;
@@ -77,7 +79,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <svg
                       key={idx}
                       viewBox="0 0 24 24"
-                      className="h-5 w-5 sm:h-6 sm:w-6"
+                      className="h-4 w-4 sm:h-5 sm:w-5"
                       aria-hidden="true"
                     >
                       <path
@@ -105,24 +107,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   );
                 })}
                 <span className="ml-1.5 text-xs font-semibold text-[#f5ecd9] tabular-nums">
-                  {hud.playerHp}
+                  {hud.playerHp}/{hud.playerMaxHp}
                 </span>
               </div>
 
-              <div className="mt-1.5 flex items-center gap-3 text-xs text-[#e3dac7]">
-                <div className="flex items-center gap-1.5">
-                  {/* Brillano Crystal SVG matching 3D pickup */}
+              <div className="mt-1.5 flex items-center gap-2.5 text-xs text-[#e3dac7]">
+                <div className="flex items-center gap-1.5" data-testid="hud-brillanos-count">
+                  {/* Gleaming Brillano Coin-Crystal Emblem */}
                   <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
-                    <polygon
-                      points="12,2 19,12 12,22 5,12"
-                      fill="#56f0ff"
-                      stroke="#ffd257"
-                      strokeWidth="1.8"
-                    />
-                    <polygon points="12,6 15.5,12 12,18 8.5,12" fill="#ffd257" />
+                    <circle cx="12" cy="12" r="9.5" fill="#2c2414" stroke="#ffd257" strokeWidth="1.8" />
+                    <polygon points="12,5 17,12 12,19 7,12" fill="#5ef0ff" />
                   </svg>
-                  <span className="font-semibold text-[#fff5d6] tabular-nums">{hud.brillanos}</span>
-                  <span className="text-[#c9c1b2]">Brillanos</span>
+                  <span className="font-bold text-[#ffe58f] tabular-nums">{hud.brillanos}</span>
+                  <span className="text-[#cfc6b4]">Brillanos</span>
                 </div>
 
                 {hud.isCrouching && (
@@ -143,12 +140,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div />
           )}
 
-          {/* Top-Center: Active Objective & Boss Health Bar */}
+          {/* Top-Center: Active Objective & 4-Phase Drevon Shield Boss Bar */}
           <div className="flex flex-col items-center gap-1.5 max-w-md text-center">
-            {hud.objectiveTitle && (
+            {hud.objectiveTitle && !hud.showBossBar && (
               <div
                 className="rounded-lg px-3.5 py-1 border border-[#e7c572]/30"
-                style={{ backgroundColor: 'rgba(13, 17, 26, 0.74)' }}
+                style={{ backgroundColor: 'rgba(13, 17, 26, 0.76)' }}
               >
                 <div className="font-display text-xs sm:text-[13px] font-bold tracking-wider text-[#f5de9f]">
                   {hud.objectiveTitle}
@@ -161,23 +158,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             {hud.showBossBar && (
               <div
-                className="w-60 sm:w-72 rounded-lg px-3 py-1.5 border border-[#b45eff]/45"
-                style={{ backgroundColor: 'rgba(18, 12, 28, 0.84)' }}
+                data-testid="drevon-boss-bar"
+                className="w-64 sm:w-80 rounded-lg px-3 py-2 border"
+                style={{
+                  backgroundColor: 'rgba(18, 12, 28, 0.86)',
+                  borderColor: hud.drevonShieldActive ? 'rgba(98, 242, 255, 0.6)' : 'rgba(255, 198, 92, 0.7)',
+                }}
               >
                 <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-display font-bold tracking-wider text-[#e2a8ff]">
-                    DREVON · SEÑOR DRACÓNIDO
+                  <span className="font-display font-bold tracking-wider text-[#e9bdff]">
+                    DREVON · FASE {hud.drevonPhase}/{hud.drevonTotalPhases}
                   </span>
-                  <span className="text-[#d6c2e8] tabular-nums">{Math.round(drevonPct)}%</span>
+                  <span className="text-[#e2d4f0] font-semibold tabular-nums">{Math.round(drevonPct)}%</span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-sm bg-[#231833] border border-[#b45eff]/35">
+
+                {/* 4-Phase Segmented Health Gauge */}
+                <div className="relative h-2.5 w-full overflow-hidden rounded-sm bg-[#231833] border border-[#b45eff]/40">
                   <div
                     className="h-full transition-all duration-150"
                     style={{
                       width: `${drevonPct}%`,
-                      background: 'linear-gradient(90deg, #7c2ae8 0%, #c85aff 100%)',
+                      background: hud.drevonShieldActive
+                        ? 'linear-gradient(90deg, #4b5c9e 0%, #6ce8ff 100%)'
+                        : 'linear-gradient(90deg, #9c20d8 0%, #ff5c8a 100%)',
                     }}
                   />
+                  {/* 4-Phase divider markers at 25%, 50%, 75% */}
+                  <div className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-[#0b0814]/85" />
+                  <div className="pointer-events-none absolute inset-y-0 left-2/4 w-px bg-[#0b0814]/85" />
+                  <div className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-[#0b0814]/85" />
+                </div>
+
+                {/* Clear Shield / Wave Status Line */}
+                <div
+                  data-testid="drevon-shield-status"
+                  className={`mt-1.5 flex items-center justify-center gap-1.5 text-[11px] font-semibold ${
+                    hud.drevonShieldActive ? 'text-[#7ef2ff]' : 'text-[#ffe07d]'
+                  }`}
+                >
+                  {hud.drevonShieldActive ? (
+                    <>
+                      <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Escudo activo · Oleada {hud.drevonPhase}/4 ({hud.waveEnemiesRemaining}/{hud.waveEnemiesTotal} enemigos)
+                      </span>
+                    </>
+                  ) : (
+                    <span>¡Escudo roto! Ataca a Drevon ahora</span>
+                  )}
                 </div>
               </div>
             )}
@@ -202,6 +230,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Saltar</span>
+              </button>
+            )}
+
+            {isPlaying && (
+              <button
+                type="button"
+                data-touch-button="true"
+                tabIndex={-1}
+                aria-label="Abrir Bazar de Brillanos"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenShop();
+                }}
+                className="fantasy-btn-secondary flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-2 text-xs font-semibold tracking-wider whitespace-nowrap cursor-pointer border-[#ffd257]/55"
+              >
+                <ShoppingBag className="h-3.5 w-3.5 text-[#ffd257]" aria-hidden="true" />
+                <span className="text-[#ffe89e]">BAZAR</span>
               </button>
             )}
 
@@ -270,7 +316,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="rounded-md px-3.5 py-1 text-[11px] sm:text-xs text-[#f2ebd9] tracking-wide"
               style={{ backgroundColor: 'rgba(10, 13, 22, 0.64)' }}
             >
-              WASD Mover · Arrastrar Ratón Cámara · Clic Izq / J Espada · Clic Der / K Báculo · E Especial · Espacio Saltar · C Agacharse · Shift Fijar · P Pausa
+              WASD Mover · Ratón Cámara · Clic Izq / J Espada · Clic Der / K Báculo · E Especial · Espacio Saltar · C Agacharse · B Bazar · P Pausa
             </div>
           )}
         </div>

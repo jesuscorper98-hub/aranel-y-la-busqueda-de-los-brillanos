@@ -20,22 +20,29 @@ import {
 } from './models';
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_UPGRADES,
+  DREVON_TOTAL_PHASES,
   computeAttackDamage,
   computeExposureFromBrightness,
   computeMovementSpeed,
   detectDeviceProfile,
+  getDrevonWaveSpec,
+  getEnemyBrillanoDropCount,
   groundHeightAt,
   isAct1ObjectiveComplete,
   resolveAdaptiveQualityProfile,
-  shouldTriggerPrologueTwist,
+  resolveBrillanoPurchase,
+  resolveDrevonPhaseDamage,
   type AdaptiveQualityProfile,
 } from './rules';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import type {
   ActionButtonName,
+  BrillanoShopItemId,
   GamePhase,
   GameSettings,
   HudSnapshot,
+  PlayerUpgrades,
   SaveData,
   SubtitleState,
   TouchInputState,
@@ -193,6 +200,9 @@ export class GameEngine {
   private playerInvuln = 0;
   private playerSquash = new THREE.Vector3(1, 1, 1);
   private playerGait = 0;
+  private playerTurnBank = 0;
+  private prevPlayerYaw = Math.PI;
+  private upgrades: PlayerUpgrades = { ...DEFAULT_UPGRADES };
 
   // Nadia companion state
   private nadiaPos = new THREE.Vector3(-2.6, 0, 5.5);
@@ -202,18 +212,22 @@ export class GameEngine {
   private nadiaGait = 0;
   private nadiaBanterTimer = 6;
 
-  // Drevon boss state
+  // Drevon 4-phase boss state (Arcane Shield blocks damage until wave enemies are defeated!)
   private drevonPos = new THREE.Vector3(0, 4.2, -10.5);
   private drevonYaw = 0;
-  private drevonHp = 180;
-  private drevonMaxHp = 180;
+  private drevonHp = 320;
+  private drevonMaxHp = 320;
+  private drevonPhase = 1;
+  private drevonShieldActive = true;
+  private waveEnemiesTotal = 3;
+  private shieldWarningCooldown = 0;
   private drevonPresent = true;
   private drevonState: 'hover' | 'telegraph_slam' | 'slam' | 'bolt' | 'recover' = 'hover';
   private drevonStateTimer = 2.2;
   private drevonHitFlash = 0;
   private drevonHoverBase = new THREE.Vector3(0, 2.2, -6);
 
-  // Progression & stats
+  // Progression & currency stats
   private brillanosCount = 0;
   private act1BrillanosCollected = 0;
   private act1BrillanosTarget = 5;
@@ -860,6 +874,9 @@ export class GameEngine {
     // Drevon hovering heroically inside the distant mossy arch, cleanly BELOW the sky title
     this.drevonPresent = true;
     this.drevon.root.visible = true;
+    this.drevon.shieldDome.visible = false;
+    this.drevon.shieldRing.visible = false;
+    this.drevon.auraRing.visible = false;
     this.drevonPos.set(0.05, 1.35, -6.4);
     this.drevonYaw = 0;
     this.drevon.root.position.copy(this.drevonPos);
@@ -890,18 +907,28 @@ export class GameEngine {
     this.isCrouching = false;
     this.isLockedOn = false;
     this.brillanosCount = 0;
+    this.upgrades = { ...DEFAULT_UPGRADES };
+    this.playerMaxHp = 100;
+    this.playerHp = 100;
     this.act1BrillanosCollected = 0;
     this.defeatedEnemies = 0;
     this.act1EnemiesDefeated = 0;
     this.elapsedSeconds = 0;
     this.damageTaken = 0;
+    this.drevonMaxHp = 320;
     this.drevonHp = this.drevonMaxHp;
+    this.drevonPhase = 1;
+    this.drevonShieldActive = true;
+    this.drevon.shieldDome.visible = false;
+    this.drevon.shieldRing.visible = false;
     this.blackFadeOpacity = 0;
     this.narrativeOverlayText = '';
 
     this.playerPos.set(-1.6, 0, 5.2);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = Math.PI;
+    this.prevPlayerYaw = Math.PI;
+    this.playerTurnBank = 0;
     this.aranel.bodyGroup.rotation.set(0, 0, 0);
     this.aranel.bodyGroup.position.set(0, 0, 0);
 
@@ -913,13 +940,13 @@ export class GameEngine {
     this.drevonPresent = true;
     this.drevon.root.visible = true;
 
-    // Shrine Brillanos
+    // Initial sanctuary Brillano coins scattered near the altar
     this.spawnBrillano(0, -1.5, 'cyan');
     this.spawnBrillano(-2.2, -0.5, 'gold');
     this.spawnBrillano(2.2, -0.5, 'cyan');
 
     if (skipPrologueIntro) {
-      this.beginPrologueBattle();
+      this.beginPrologueBattle(1);
     } else {
       this.phase = 'prologue_intro';
       this.cinematicTimer = 0;
@@ -928,7 +955,7 @@ export class GameEngine {
       document.body.dataset.state = 'playing';
       this.setSubtitle(
         'NADIA',
-        'Aranel, los Brillanos del Santuario vibran con fuerza... ¡Algo oscuro viene desde el norte!',
+        'Aranel, el cielo se oscurece sobre el Santuario... ¡Drevon viene con sus hordas!',
         'cyan',
         3.2
       );
@@ -942,8 +969,9 @@ export class GameEngine {
     this.clearDynamicEntities();
     this.paused = false;
     this.keys.clear();
-    this.playerHp = save.playerHp;
-    this.playerMaxHp = save.playerMaxHp;
+    this.upgrades = save.upgrades ? { ...save.upgrades } : { ...DEFAULT_UPGRADES };
+    this.playerMaxHp = save.playerMaxHp || 100 + (this.upgrades.vitalityLevel - 1) * 20;
+    this.playerHp = Math.min(this.playerMaxHp, save.playerHp);
     this.brillanosCount = save.brillanos;
     this.defeatedEnemies = save.defeatedEnemies;
     this.isCrouching = false;
@@ -959,15 +987,78 @@ export class GameEngine {
       this.setWorldTheme('sanctuary');
       this.playerPos.set(save.playerPos.x, groundHeightAt(save.playerPos.x, save.playerPos.z, 'sanctuary'), save.playerPos.z);
       this.playerYaw = Math.PI;
-      this.drevonHp = this.drevonMaxHp;
+      this.prevPlayerYaw = Math.PI;
+      const savedPhase = Math.max(1, Math.min(DREVON_TOTAL_PHASES, save.drevonPhase ?? 1));
+      this.drevonMaxHp = 320;
+      const prevFloorRatio = savedPhase === 1 ? 1 : getDrevonWaveSpec(savedPhase - 1).hpFloorRatio;
+      this.drevonHp = Math.round(this.drevonMaxHp * prevFloorRatio);
       this.nadiaPresent = true;
       this.nadia.root.visible = true;
       this.nadiaPos.set(save.playerPos.x - 2.4, 0, save.playerPos.z + 1.2);
-      this.beginPrologueBattle();
+      this.beginPrologueBattle(savedPhase);
     }
   }
 
-  private beginPrologueBattle(): void {
+  private getAliveGoblinCount(): number {
+    let count = 0;
+    for (const g of this.goblins) {
+      if (g.state !== 'ko') count++;
+    }
+    return count;
+  }
+
+  private spawnDrevonPhaseWave(phaseNumber: number): void {
+    const spec = getDrevonWaveSpec(phaseNumber);
+    this.drevonPhase = spec.phase;
+    this.drevonShieldActive = true;
+    this.waveEnemiesTotal = spec.enemies.length;
+    this.drevon.shieldDome.visible = true;
+    this.drevon.shieldRing.visible = true;
+
+    const total = spec.enemies.length;
+    for (let i = 0; i < total; i++) {
+      const variant = spec.enemies[i];
+      const angle = ((i + 0.5) / total) * Math.PI * 1.35 - Math.PI * 0.675;
+      const radius = variant === 'ranged' ? 11.5 : variant === 'brute' ? 8.5 : 7.8;
+      const gx = Math.sin(angle) * radius;
+      const gz = -4.2 - Math.cos(angle) * (radius * 0.62);
+      this.spawnGoblin(variant, gx, gz);
+      this.spawnParticleBurst(_v2.set(gx, 0.9, gz), 10, 0xc85cff, 4.4, 0.85);
+    }
+
+    if (spec.phase === 1) {
+      this.setSubtitle(
+        'NADIA',
+        '¡Drevon tiene un escudo arcano! ¡Derrota a su oleada de duendecillos para romperlo!',
+        'cyan',
+        4.4
+      );
+    } else if (spec.phase === 2) {
+      this.setSubtitle(
+        'DREVON',
+        '¡Fase 2! ¡Hechiceros del Santuario, acabad con ellos mientras recargo mi barrera!',
+        'violet',
+        4.2
+      );
+    } else if (spec.phase === 3) {
+      this.setSubtitle(
+        'DREVON',
+        '¡Fase 3! ¡Guardia Dracónida, aplastad a este elfo insolente!',
+        'violet',
+        4.2
+      );
+    } else {
+      this.setSubtitle(
+        'DREVON',
+        '¡Fase 4! ¡Último asalto! ¡Nadie romperá mi escudo esta vez!',
+        'violet',
+        4.4
+      );
+    }
+    this.emitHud();
+  }
+
+  private beginPrologueBattle(startPhase = 1): void {
     this.phase = 'prologue_battle';
     document.body.dataset.state = 'playing';
     this.audio.setMood('battle');
@@ -975,25 +1066,17 @@ export class GameEngine {
     this.narrativeOverlayText = '';
     this.drevonPresent = true;
     this.drevon.root.visible = true;
-    this.drevonPos.set(0, 2.4, -7.5);
+    this.drevonPos.set(0, 2.5, -7.5);
     this.drevonState = 'hover';
     this.drevonStateTimer = 1.6;
     this.camYaw = 0;
     this.camPitch = 0.28;
 
-    // Spawn initial Duendecillos pack (chaser + ranged archetypes)
-    if (this.goblins.length === 0) {
-      this.spawnGoblin('chaser', -6.5, -4.5);
-      this.spawnGoblin('chaser', 6.5, -4.5);
-      this.spawnGoblin('ranged', 0.5, -11.5);
-    }
+    // Clear any lingering wave enemies and spawn the active phase wave with Drevon's shield up!
+    for (const g of this.goblins) this.actorGroup.remove(g.rig.root);
+    this.goblins = [];
+    this.spawnDrevonPhaseWave(startPhase);
 
-    this.setSubtitle(
-      'ARANEL',
-      '¡Ataca a Drevon y sus duendecillos! ¡No dejaremos que escape con los Brillanos!',
-      'crimson',
-      4.0
-    );
     // Snap actors and third-person camera immediately & render first gameplay frame
     this.aranel.root.position.copy(this.playerPos);
     this.aranel.root.rotation.y = this.playerYaw;
@@ -1023,6 +1106,8 @@ export class GameEngine {
     this.projectiles.forEach((p) => this.fxGroup.remove(p.mesh));
     this.projectiles = [];
     this.drevon.auraRing.visible = false;
+    this.drevon.shieldDome.visible = false;
+    this.drevon.shieldRing.visible = false;
     this.audio.playDrevonRoar();
     this.trauma = 0.8;
     this.setSubtitle(
@@ -1221,6 +1306,37 @@ export class GameEngine {
     }
   }
 
+  public purchaseShopItem(itemId: BrillanoShopItemId): { ok: boolean; reason?: string } {
+    const res = resolveBrillanoPurchase(
+      {
+        brillanos: this.brillanosCount,
+        playerHp: this.playerHp,
+        playerMaxHp: this.playerMaxHp,
+        upgrades: this.upgrades,
+      },
+      itemId
+    );
+    if (!res.ok) {
+      return { ok: false, reason: res.reason };
+    }
+
+    this.brillanosCount = res.nextState.brillanos;
+    this.playerHp = res.nextState.playerHp;
+    this.playerMaxHp = res.nextState.playerMaxHp;
+    this.upgrades = res.nextState.upgrades;
+    this.audio.playBrillanoCollect();
+    this.spawnParticleBurst(
+      this.playerPos.clone().add(new THREE.Vector3(0, 1.15, 0)),
+      18,
+      0xffd85e,
+      5.2,
+      0.95
+    );
+    this.emitHud();
+    this.triggerAutoSave();
+    return { ok: true };
+  }
+
   public createSaveSnapshot(): SaveData | null {
     if (this.phase === 'title' || this.phase === 'gameover') {
       return null;
@@ -1237,12 +1353,14 @@ export class GameEngine {
       phase: isAct1 ? 'act1_playing' : 'prologue_battle',
       worldId: isAct1 ? 'alba' : 'sanctuary',
       actNumber: isAct1 ? 1 : 0,
-      actTitle: isAct1 ? 'Acto I: El Claro del Alba' : 'Prólogo: Asalto al Santuario',
+      actTitle: isAct1 ? 'Acto I: El Claro del Alba' : `Prólogo · Fase ${this.drevonPhase}/4`,
       brillanos: this.brillanosCount,
       playerHp: Math.max(20, Math.round(this.playerHp)),
       playerMaxHp: this.playerMaxHp,
       defeatedEnemies: this.defeatedEnemies,
       playerPos: { x: Number(this.playerPos.x.toFixed(2)), z: Number(this.playerPos.z.toFixed(2)) },
+      upgrades: { ...this.upgrades },
+      drevonPhase: this.drevonPhase,
       settings: { ...this.settings },
     };
   }
@@ -1302,9 +1420,9 @@ export class GameEngine {
     this.projectiles.push({
       mesh,
       pos: spawnPos,
-      vel: dir.multiplyScalar(22),
+      vel: dir.multiplyScalar(22 + (this.upgrades.staffLevel - 1) * 3),
       fromPlayer: true,
-      damage: computeAttackDamage('staff', 1, this.isCrouching),
+      damage: computeAttackDamage('staff', 1, this.isCrouching, this.upgrades),
       life: 1.4,
     });
     this.spawnParticleBurst(spawnPos, 6, 0x58f0ff, 3.2, 0.75);
@@ -1323,7 +1441,7 @@ export class GameEngine {
     this.spawnParticleBurst(burstOrigin, 18, 0xffd257, 6.2, 1.05);
     this.spawnParticleBurst(burstOrigin, 12, 0x4ce8ff, 5.4, 0.9);
 
-    const dmg = computeAttackDamage('special', 3, false);
+    const dmg = computeAttackDamage('special', 3, false, this.upgrades);
     for (const g of this.goblins) {
       if (g.state === 'ko') continue;
       if (g.pos.distanceTo(this.playerPos) <= 4.4) {
@@ -1343,13 +1461,7 @@ export class GameEngine {
     let best: THREE.Vector3 | null = null;
     let bestDist = maxDist;
 
-    if (this.phase === 'prologue_battle' && this.drevonPresent) {
-      const dist = Math.hypot(this.drevonPos.x - this.playerPos.x, this.drevonPos.z - this.playerPos.z);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = this.drevonPos;
-      }
-    }
+    // Prioritize wave enemies when Drevon's Arcane Shield is active!
     for (const g of this.goblins) {
       if (g.state === 'ko') continue;
       const dist = g.pos.distanceTo(this.playerPos);
@@ -1358,7 +1470,22 @@ export class GameEngine {
         best = g.pos;
       }
     }
+    if ((!best || !this.drevonShieldActive) && this.phase === 'prologue_battle' && this.drevonPresent) {
+      const dist = Math.hypot(this.drevonPos.x - this.playerPos.x, this.drevonPos.z - this.playerPos.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = this.drevonPos;
+      }
+    }
     return best;
+  }
+
+  private spawnBrillanoBurst(x: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.4;
+      const rad = count === 1 ? 0 : 0.65 + Math.random() * 0.85;
+      this.spawnBrillano(x + Math.cos(ang) * rad, z + Math.sin(ang) * rad, i % 2 === 0 ? 'gold' : 'cyan');
+    }
   }
 
   private damageGoblin(g: GoblinEntity, damage: number, heavy: boolean): void {
@@ -1386,11 +1513,34 @@ export class GameEngine {
       g.koTimer = 0.48;
       g.rig.telegraphRing.visible = false;
       this.defeatedEnemies++;
+      // Every defeated enemy drops Brillano coins scaled by archetype!
+      this.spawnBrillanoBurst(g.pos.x, g.pos.z, getEnemyBrillanoDropCount(g.variant));
       if (this.phase === 'act1_playing') {
         this.act1EnemiesDefeated++;
-      } else {
-        // Drop a Brillano in Prologue combat
-        this.spawnBrillano(g.pos.x, g.pos.z, this.defeatedEnemies % 2 === 0 ? 'gold' : 'cyan');
+      } else if (this.phase === 'prologue_battle' && this.drevonShieldActive) {
+        // Check if this was the final enemy in the current wave -> SHATTER DREVON'S ARCANE SHIELD!
+        if (this.getAliveGoblinCount() === 0) {
+          this.drevonShieldActive = false;
+          this.drevon.shieldDome.visible = false;
+          this.drevon.shieldRing.visible = false;
+          this.audio.playDrevonRoar();
+          this.trauma = Math.min(1, this.trauma + 0.52);
+          this.spawnParticleBurst(
+            this.drevonPos.clone().add(new THREE.Vector3(0, 1.75, 0)),
+            28,
+            0x62f2ff,
+            7.4,
+            1.2
+          );
+          const spec = getDrevonWaveSpec(this.drevonPhase);
+          this.spawnBrillanoBurst(this.drevonPos.x, this.drevonPos.z + 2.2, Math.min(5, Math.ceil(spec.shieldBreakReward / 2)));
+          this.setSubtitle(
+            'ARANEL',
+            `¡Escudo de Fase ${this.drevonPhase}/4 roto! ¡Ahora ataca a Drevon con todo!`,
+            'gold',
+            4.2
+          );
+        }
       }
       this.emitHud();
     }
@@ -1398,7 +1548,39 @@ export class GameEngine {
 
   private damageDrevon(damage: number): void {
     if (this.phase !== 'prologue_battle' || !this.drevonPresent) return;
-    this.drevonHp = Math.max(0, this.drevonHp - damage);
+
+    const resolution = resolveDrevonPhaseDamage(
+      this.drevonHp,
+      this.drevonMaxHp,
+      this.drevonPhase,
+      this.drevonShieldActive,
+      damage
+    );
+
+    if (resolution.blockedByShield) {
+      // Visually deflect hit off Drevon's shimmering Arcane Shield Dome (0 damage!)
+      this.spawnParticleBurst(
+        _v2.set(this.drevonPos.x, this.drevonPos.y + 1.75, this.drevonPos.z),
+        12,
+        0x62f2ff,
+        5.5,
+        0.95
+      );
+      this.drevon.shieldRing.scale.setScalar(1.22);
+      if (this.shieldWarningCooldown <= 0) {
+        this.shieldWarningCooldown = 2.4;
+        const left = this.getAliveGoblinCount();
+        this.setSubtitle(
+          'NADIA',
+          `¡El escudo de Drevon bloquea todo el daño! Derrota a los ${left} duendecillos restantes de la Fase ${this.drevonPhase}/4.`,
+          'cyan',
+          3.2
+        );
+      }
+      return;
+    }
+
+    this.drevonHp = resolution.nextHp;
     this.drevonHitFlash = 0.08;
     this.audio.playHit(true);
     this.hitstopTimer = 0.05;
@@ -1411,8 +1593,23 @@ export class GameEngine {
       1.0
     );
 
-    if (shouldTriggerPrologueTwist(this.drevonHp, this.drevonMaxHp)) {
+    if (resolution.triggerTwist) {
       this.triggerPrologueTwist();
+    } else if (resolution.phaseAdvanced) {
+      // Drevon leaps back, restores his Arcane Shield, and summons the next wave!
+      this.audio.playDrevonRoar();
+      this.trauma = Math.min(1, this.trauma + 0.55);
+      this.spawnParticleBurst(
+        this.drevonPos.clone().add(new THREE.Vector3(0, 1.6, 0)),
+        26,
+        0xc85cff,
+        7.5,
+        1.25
+      );
+      this.drevonState = 'hover';
+      this.drevonStateTimer = 2.0;
+      this.spawnDrevonPhaseWave(resolution.nextPhase);
+      this.triggerAutoSave();
     } else {
       this.emitHud();
     }
@@ -2094,6 +2291,24 @@ export class GameEngine {
       }
     }
 
+    // Smooth directional turn banking & bouncing hat tail pom-pom physics (Zelda movement feel!)
+    let yawDelta = this.playerYaw - this.prevPlayerYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    this.prevPlayerYaw = this.playerYaw;
+    const desiredBank = THREE.MathUtils.clamp(-yawDelta * 3.2 * Math.min(1, horizSpeed / 5), -0.18, 0.18);
+    this.playerTurnBank = THREE.MathUtils.lerp(this.playerTurnBank, desiredBank, 1 - Math.exp(-10 * dt));
+    this.aranel.bodyGroup.rotation.z = this.playerTurnBank;
+
+    if (this.aranel.hatTailPivot) {
+      const targetHatX = !this.isGrounded
+        ? THREE.MathUtils.clamp(this.playerVel.y * 0.045, -0.32, 0.35)
+        : Math.sin(this.playerGait * 2) * walkAmp * 0.16 + this.crouchBlend * 0.14;
+      const targetHatZ = this.playerTurnBank * 1.45 + Math.sin(time * 3.1) * 0.04;
+      this.aranel.hatTailPivot.rotation.x = THREE.MathUtils.lerp(this.aranel.hatTailPivot.rotation.x, targetHatX, dampPose);
+      this.aranel.hatTailPivot.rotation.z = THREE.MathUtils.lerp(this.aranel.hatTailPivot.rotation.z, targetHatZ, dampPose);
+    }
+
     // Subtle idle staff bob & crouch/jump tilt
     if (this.aranel.staffPivot) {
       this.aranel.staffPivot.rotation.z = -0.18 + Math.sin(time * 2.5) * 0.04;
@@ -2106,7 +2321,7 @@ export class GameEngine {
   private performSwordHitCheck(): void {
     const forwardX = Math.sin(this.playerYaw);
     const forwardZ = Math.cos(this.playerYaw);
-    const dmg = computeAttackDamage('sword', this.comboStep, this.isCrouching);
+    const dmg = computeAttackDamage('sword', this.comboStep, this.isCrouching, this.upgrades);
     const heavy = this.comboStep === 3;
 
     for (const g of this.goblins) {
@@ -2186,12 +2401,17 @@ export class GameEngine {
     this.nadiaPos.y = groundHeightAt(this.nadiaPos.x, this.nadiaPos.z, this.worldId);
 
     const spd = Math.hypot(moveX, moveZ);
-    this.nadiaGait += spd * dt * 2.0;
-    const amp = Math.min(0.6, spd * 0.1);
+    this.nadiaGait += spd * dt * 2.1;
+    const amp = Math.min(0.66, spd * 0.11);
     this.nadia.leftLeg.rotation.x = Math.sin(this.nadiaGait) * amp;
     this.nadia.rightLeg.rotation.x = -Math.sin(this.nadiaGait) * amp;
+    if (this.nadia.leftKnee) this.nadia.leftKnee.rotation.x = Math.max(0, -Math.sin(this.nadiaGait) * amp) * 0.8;
+    if (this.nadia.rightKnee) this.nadia.rightKnee.rotation.x = Math.max(0, Math.sin(this.nadiaGait) * amp) * 0.8;
+    if (this.nadia.capePivot) {
+      this.nadia.capePivot.rotation.x = 0.08 + Math.min(0.32, spd * 0.045) + Math.sin(time * 3.4) * 0.05;
+    }
     this.nadia.rightArm.rotation.x = THREE.MathUtils.lerp(this.nadia.rightArm.rotation.x, -0.15, 1 - Math.exp(-8 * dt));
-    this.nadia.bodyGroup.position.y = Math.sin(time * 2.5) * 0.025;
+    this.nadia.bodyGroup.position.y = Math.abs(Math.sin(this.nadiaGait)) * amp * 0.06 + Math.sin(time * 2.5) * 0.02;
 
     this.nadia.root.position.copy(this.nadiaPos);
     this.nadia.root.rotation.y = this.nadiaYaw;
@@ -2199,11 +2419,17 @@ export class GameEngine {
     // Periodic encouraging companion subtitles during Prologue combat
     if (this.phase === 'prologue_battle' && this.nadiaBanterTimer <= 0 && !this.subtitle) {
       this.nadiaBanterTimer = 11.5;
-      const lines = [
-        '¡Cuidado con el anillo violeta de Drevon, Aranel!',
-        '¡Usa tu báculo bicolor cuando vuele lejos!',
-        '¡Yo contengo a los duendecillos! ¡Golpea a Drevon!',
-      ];
+      const lines = this.drevonShieldActive
+        ? [
+            `¡Acabemos con la oleada de la Fase ${this.drevonPhase}/4 para romper su escudo!`,
+            '¡Recoge los Brillanos que sueltan los duendecillos para mejorar tu equipo!',
+            '¡Cuidado con los hechiceros violeta, Aranel!',
+          ]
+        : [
+            '¡Su escudo ha caído! ¡Golpea a Drevon ahora!',
+            '¡Usa tu báculo bicolor cuando vuele lejos!',
+            '¡Vamos Aranel, ya casi superamos esta fase!',
+          ];
       const line = lines[Math.floor(Math.random() * lines.length)];
       this.setSubtitle('NADIA', line, 'cyan', 3.2);
     }
@@ -2212,9 +2438,24 @@ export class GameEngine {
   private updateDrevon(dt: number, time: number): void {
     if (this.phase !== 'prologue_battle' || !this.drevonPresent) return;
 
-    this.drevon.leftWing.rotation.y = 0.25 + Math.sin(time * 5.6) * 0.5;
-    this.drevon.rightWing.rotation.y = -0.25 - Math.sin(time * 5.6) * 0.5;
+    this.shieldWarningCooldown = Math.max(0, this.shieldWarningCooldown - dt);
+    this.drevon.leftWing.rotation.y = 0.25 + Math.sin(time * 5.8) * 0.54;
+    this.drevon.rightWing.rotation.y = -0.25 - Math.sin(time * 5.8) * 0.54;
+    this.drevon.tailPivot.rotation.y = Math.sin(time * 3.1) * 0.26;
     this.drevon.orbMesh.rotation.y += dt * 3.0;
+    this.drevon.lightningGroup.rotation.y += dt * 4.2;
+
+    // Animate Drevon's shimmering Arcane Shield Dome while wave enemies remain
+    this.drevon.shieldDome.visible = this.drevonShieldActive;
+    this.drevon.shieldRing.visible = this.drevonShieldActive;
+    if (this.drevonShieldActive) {
+      this.drevon.shieldDome.rotation.y += dt * 0.85;
+      this.drevon.shieldDome.rotation.x = Math.sin(time * 1.4) * 0.2;
+      this.drevon.shieldRing.rotation.z -= dt * 1.8;
+      this.drevon.shieldRing.rotation.x = Math.PI / 2 + Math.sin(time * 2.1) * 0.22;
+      const targetScale = 1 + Math.sin(time * 4.2) * 0.03;
+      this.drevon.shieldRing.scale.lerp(_scaleVec.set(targetScale, targetScale, targetScale), 1 - Math.exp(-9 * dt));
+    }
 
     if (this.drevonHitFlash > 0) {
       this.drevonHitFlash -= dt;
@@ -2428,16 +2669,15 @@ export class GameEngine {
       g.pos.y = groundHeightAt(g.pos.x, g.pos.z, this.worldId);
 
       const spd = Math.hypot(g.vel.x, g.vel.z);
-      g.gaitPhase += spd * dt * 2.5;
-      g.rig.leftLeg.rotation.x = Math.sin(g.gaitPhase) * Math.min(0.65, spd * 0.14);
-      g.rig.rightLeg.rotation.x = -Math.sin(g.gaitPhase) * Math.min(0.65, spd * 0.14);
+      g.gaitPhase += spd * dt * 2.6;
+      const gAmp = Math.min(0.72, spd * 0.15);
+      g.rig.leftLeg.rotation.x = Math.sin(g.gaitPhase) * gAmp;
+      g.rig.rightLeg.rotation.x = -Math.sin(g.gaitPhase) * gAmp;
+      if (g.rig.leftKnee) g.rig.leftKnee.rotation.x = Math.max(0, -Math.sin(g.gaitPhase) * gAmp) * 0.85;
+      if (g.rig.rightKnee) g.rig.rightKnee.rotation.x = Math.max(0, Math.sin(g.gaitPhase) * gAmp) * 0.85;
+      g.rig.bodyGroup.position.y = Math.abs(Math.sin(g.gaitPhase)) * gAmp * 0.09;
+      g.rig.bodyGroup.rotation.z = Math.sin(g.gaitPhase) * gAmp * 0.12;
       g.rig.root.position.copy(g.pos);
-    }
-
-    // Keep Prologue battle lively if all Duendecillos are cleared while Drevon still stands
-    if (this.phase === 'prologue_battle' && this.goblins.length === 0 && this.drevonPresent) {
-      this.spawnGoblin('chaser', -8, -8);
-      this.spawnGoblin('ranged', 8, -9);
     }
   }
 
@@ -2485,12 +2725,22 @@ export class GameEngine {
       if (b.collected) continue;
       const cluster = b.mesh.getObjectByName('crystalCluster');
       if (cluster) {
-        cluster.rotation.y += dt * 1.9;
-        cluster.position.y = 0.85 + Math.sin(time * 2.8 + b.phaseOffset) * 0.16;
+        cluster.rotation.y += dt * 2.4;
+        cluster.position.y = 0.85 + Math.sin(time * 3.1 + b.phaseOffset) * 0.16;
       }
 
       if (this.phase === 'prologue_battle' || this.phase === 'act1_playing') {
-        const dist = Math.hypot(this.playerPos.x - b.pos.x, this.playerPos.z - b.pos.z);
+        const dx = this.playerPos.x - b.pos.x;
+        const dz = this.playerPos.z - b.pos.z;
+        const dist = Math.hypot(dx, dz);
+        // Smooth magnetic pull on nearby Brillano coins!
+        if (dist < 4.2 && dist > 0.2) {
+          const pull = (1 - dist / 4.2) * 11.5 * dt;
+          b.pos.x += (dx / dist) * pull;
+          b.pos.z += (dz / dist) * pull;
+          b.pos.y = groundHeightAt(b.pos.x, b.pos.z, this.worldId);
+          b.mesh.position.copy(b.pos);
+        }
         if (dist < 1.65) {
           b.collected = true;
           this.actorGroup.remove(b.mesh);
@@ -2499,10 +2749,10 @@ export class GameEngine {
           if (this.phase === 'act1_playing') {
             this.act1BrillanosCollected++;
           }
-          // Restores small amount of vitality too
-          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 10);
+          // Subtle vitality spark on coin pickup
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 4);
           this.audio.playBrillanoCollect();
-          this.spawnParticleBurst(b.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 0x62f2ff, 4.6, 0.85);
+          this.spawnParticleBurst(b.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 0xffdc66, 4.6, 0.85);
           this.emitHud();
           this.triggerAutoSave();
         }
@@ -2684,12 +2934,15 @@ export class GameEngine {
   private emitHud(): void {
     let objectiveTitle = '';
     let objectiveDetail = '';
+    const waveLeft = this.getAliveGoblinCount();
     if (this.phase === 'prologue_intro') {
       objectiveTitle = 'Prólogo · El Asalto al Santuario';
-      objectiveDetail = 'Drevon ataca el altar de los Brillanos';
+      objectiveDetail = 'Drevon ataca el altar del Santuario';
     } else if (this.phase === 'prologue_battle') {
-      objectiveTitle = 'Prólogo · Defiende los Brillanos';
-      objectiveDetail = 'Derrota a Drevon y a sus duendecillos junto a Nadia';
+      objectiveTitle = `Prólogo · Fase ${this.drevonPhase}/${DREVON_TOTAL_PHASES}`;
+      objectiveDetail = this.drevonShieldActive
+        ? `Escudo activo: derrota a ${waveLeft}/${this.waveEnemiesTotal} duendecillos`
+        : '¡Escudo roto! Ataca a Drevon ahora';
     } else if (this.phase === 'prologue_twist') {
       objectiveTitle = 'Prólogo · El Secuestro de Nadia';
       objectiveDetail = '¡Drevon escapa hacia las Tierras Fracturadas!';
@@ -2698,7 +2951,7 @@ export class GameEngine {
       objectiveDetail = 'Despiertas en el Valle de los Ecos...';
     } else if (this.phase === 'act1_playing' || this.phase === 'act1_complete') {
       objectiveTitle = 'Acto I · El Despertar del Claro del Alba';
-      objectiveDetail = `Brillanos ${this.act1BrillanosCollected}/${this.act1BrillanosTarget} · Exploradores ${this.act1EnemiesDefeated}/${this.act1EnemiesTarget}`;
+      objectiveDetail = `Monedas Brillano ${this.act1BrillanosCollected}/${this.act1BrillanosTarget} · Enemigos ${this.act1EnemiesDefeated}/${this.act1EnemiesTarget}`;
     }
 
     this.onHudUpdate({
@@ -2709,6 +2962,7 @@ export class GameEngine {
       playerMaxHp: this.playerMaxHp,
       stamina: Math.round(this.stamina),
       brillanos: this.brillanosCount,
+      upgrades: { ...this.upgrades },
       act1BrillanosTarget: this.act1BrillanosTarget,
       act1BrillanosCollected: this.act1BrillanosCollected,
       defeatedEnemies: this.defeatedEnemies,
@@ -2719,6 +2973,11 @@ export class GameEngine {
       activeWeapon: this.activeWeapon,
       drevonHp: Math.round(this.drevonHp),
       drevonMaxHp: this.drevonMaxHp,
+      drevonPhase: this.drevonPhase,
+      drevonTotalPhases: DREVON_TOTAL_PHASES,
+      drevonShieldActive: this.drevonShieldActive,
+      waveEnemiesRemaining: waveLeft,
+      waveEnemiesTotal: this.waveEnemiesTotal,
       showBossBar: this.phase === 'prologue_battle' && this.drevonPresent,
       nadiaPresent: this.nadiaPresent,
       objectiveTitle,

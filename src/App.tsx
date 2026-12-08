@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BrillanoShopModal } from './components/BrillanoShopModal';
 import { GameHUD } from './components/GameHUD';
 import { OrientationGuard } from './components/OrientationGuard';
 import { OutcomeModal } from './components/OutcomeModal';
@@ -13,6 +14,8 @@ import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_UPGRADES,
+  DREVON_TOTAL_PHASES,
   createInitialNewGameSave,
   detectDeviceProfile,
   isLandscapeOrientation,
@@ -24,6 +27,7 @@ import {
 } from './game/rules';
 import type {
   ActionButtonName,
+  BrillanoShopItemId,
   DeviceKind,
   GameSettings,
   HudSnapshot,
@@ -39,6 +43,7 @@ const INITIAL_HUD: HudSnapshot = {
   playerMaxHp: 100,
   stamina: 100,
   brillanos: 0,
+  upgrades: { ...DEFAULT_UPGRADES },
   act1BrillanosTarget: 5,
   act1BrillanosCollected: 0,
   defeatedEnemies: 0,
@@ -47,8 +52,13 @@ const INITIAL_HUD: HudSnapshot = {
   isCrouching: false,
   isLockedOn: false,
   activeWeapon: 'sword',
-  drevonHp: 180,
-  drevonMaxHp: 180,
+  drevonHp: 320,
+  drevonMaxHp: 320,
+  drevonPhase: 1,
+  drevonTotalPhases: DREVON_TOTAL_PHASES,
+  drevonShieldActive: true,
+  waveEnemiesRemaining: 3,
+  waveEnemiesTotal: 3,
   showBossBar: false,
   nadiaPresent: true,
   objectiveTitle: '',
@@ -83,6 +93,7 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadStoredSettings());
   const [savedGame, setSavedGame] = useState<SaveData | null>(() => loadSavedGame());
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [shopOpen, setShopOpen] = useState(false);
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     isLandscapeOrientation(window.innerWidth, window.innerHeight)
   );
@@ -174,6 +185,25 @@ export default function App() {
     };
   }, []);
 
+  // Hotkey 'B' toggles the Brillano Bazar cleanly during active gameplay
+  useEffect(() => {
+    const onShopKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'KeyB' && (hud.phase === 'prologue_battle' || hud.phase === 'act1_playing')) {
+        setShopOpen((prev) => {
+          const next = !prev;
+          engineRef.current?.setPaused(next);
+          return next;
+        });
+      } else if (e.code === 'Escape' && shopOpen) {
+        setShopOpen(false);
+        engineRef.current?.setPaused(false);
+      }
+    };
+    window.addEventListener('keydown', onShopKey);
+    return () => window.removeEventListener('keydown', onShopKey);
+  }, [hud.phase, shopOpen]);
+
   const handleChangeSettings = useCallback((next: GameSettings) => {
     setSettings(next);
     persistStoredSettings(next);
@@ -197,6 +227,7 @@ export default function App() {
 
   const handleStartNewGame = useCallback(() => {
     requestSafeLandscapeLock();
+    setShopOpen(false);
     // Immediately register this newly created game as the device's saved game!
     const initialSave = createInitialNewGameSave(settings);
     if (persistSavedGame(initialSave)) {
@@ -207,6 +238,7 @@ export default function App() {
 
   const handleLoadGame = useCallback((save: SaveData) => {
     requestSafeLandscapeLock();
+    setShopOpen(false);
     if (save.settings) {
       const merged = { ...DEFAULT_SETTINGS, ...save.settings };
       setSettings(merged);
@@ -217,9 +249,28 @@ export default function App() {
   }, []);
 
   const handleTogglePause = useCallback(() => {
+    if (shopOpen) {
+      setShopOpen(false);
+      engineRef.current?.setPaused(false);
+      return;
+    }
     const nextPaused = !hud.paused;
     engineRef.current?.setPaused(nextPaused);
-  }, [hud.paused]);
+  }, [hud.paused, shopOpen]);
+
+  const handleOpenShop = useCallback(() => {
+    setShopOpen(true);
+    engineRef.current?.setPaused(true);
+  }, []);
+
+  const handleCloseShop = useCallback(() => {
+    setShopOpen(false);
+    engineRef.current?.setPaused(false);
+  }, []);
+
+  const handlePurchaseShopItem = useCallback((itemId: BrillanoShopItemId) => {
+    return engineRef.current?.purchaseShopItem(itemId) ?? { ok: false, reason: 'unknown_item' };
+  }, []);
 
   const handleToggleMusic = useCallback(() => {
     handleChangeSettings({ ...settings, musicEnabled: !settings.musicEnabled });
@@ -236,6 +287,7 @@ export default function App() {
   }, []);
 
   const handleExitToMenu = useCallback(() => {
+    setShopOpen(false);
     const snap = engineRef.current?.createSaveSnapshot();
     if (snap) {
       persistSavedGame(snap);
@@ -245,6 +297,7 @@ export default function App() {
   }, []);
 
   const handleRetry = useCallback(() => {
+    setShopOpen(false);
     engineRef.current?.startNewGame(true);
   }, []);
 
@@ -268,6 +321,7 @@ export default function App() {
     shouldShowTouchControls(deviceKind, settings.forceTouchControls) &&
     (hud.phase === 'prologue_battle' || hud.phase === 'act1_playing') &&
     !hud.paused &&
+    !shopOpen &&
     isLandscape;
 
   const currentActNumber = hud.worldId === 'alba' ? 1 : 0;
@@ -301,6 +355,7 @@ export default function App() {
         onTogglePause={handleTogglePause}
         onToggleMusic={handleToggleMusic}
         onSkipCinematic={handleSkipCinematic}
+        onOpenShop={handleOpenShop}
       />
 
       {/* Adaptive Mobile / iPad Landscape Touch Controls */}
@@ -314,9 +369,17 @@ export default function App() {
         onOpenOptions={() => engineRef.current?.setPaused(true)}
       />
 
+      {/* Brillano Currency Shop / Bazar */}
+      <BrillanoShopModal
+        visible={shopOpen && isLandscape}
+        hud={hud}
+        onPurchase={handlePurchaseShopItem}
+        onClose={handleCloseShop}
+      />
+
       {/* Pause / OPTIONS Modal */}
       <PauseModal
-        visible={hud.paused && isLandscape}
+        visible={hud.paused && !shopOpen && isLandscape}
         settings={settings}
         showTouchControls={shouldShowTouchControls(deviceKind, settings.forceTouchControls)}
         currentActNumber={currentActNumber}

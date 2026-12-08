@@ -1,7 +1,94 @@
-import type { CampaignActInfo, DeviceKind, GameSettings, SaveData, WorldId } from './types';
+import type {
+  BrillanoShopItem,
+  BrillanoShopItemId,
+  CampaignActInfo,
+  DeviceKind,
+  GameSettings,
+  PlayerUpgrades,
+  SaveData,
+  WorldId,
+} from './types';
 
 export const SAVE_STORAGE_KEY = 'aranel_brillanos_save_v1';
 export const SETTINGS_STORAGE_KEY = 'aranel_brillanos_settings_v1';
+
+export const DEFAULT_UPGRADES: PlayerUpgrades = {
+  swordLevel: 1,
+  staffLevel: 1,
+  vitalityLevel: 1,
+};
+
+export const DREVON_TOTAL_PHASES = 4;
+
+export interface DrevonWaveSpec {
+  phase: number;
+  title: string;
+  enemies: Array<'chaser' | 'ranged' | 'brute'>;
+  hpFloorRatio: number; // lowest HP fraction Drevon can reach in this phase before advancing
+  shieldBreakReward: number; // bonus Brillano coins dropped when breaking this phase's shield
+}
+
+/** 4-Phase Prologue Boss Escalation: player must clear each wave to shatter Drevon's Arcane Shield! */
+export const PROLOGUE_BOSS_WAVES: DrevonWaveSpec[] = [
+  {
+    phase: 1,
+    title: 'Fase 1 · Oleada de Exploradores',
+    enemies: ['chaser', 'chaser', 'ranged'],
+    hpFloorRatio: 0.75,
+    shieldBreakReward: 4,
+  },
+  {
+    phase: 2,
+    title: 'Fase 2 · Oleada de Hechiceros',
+    enemies: ['chaser', 'chaser', 'ranged', 'ranged'],
+    hpFloorRatio: 0.5,
+    shieldBreakReward: 6,
+  },
+  {
+    phase: 3,
+    title: 'Fase 3 · Guardia Dracónida',
+    enemies: ['chaser', 'chaser', 'ranged', 'ranged', 'brute'],
+    hpFloorRatio: 0.25,
+    shieldBreakReward: 8,
+  },
+  {
+    phase: 4,
+    title: 'Fase 4 · Último Asalto de Drevon',
+    enemies: ['chaser', 'chaser', 'ranged', 'ranged', 'brute', 'brute'],
+    hpFloorRatio: 0,
+    shieldBreakReward: 10,
+  },
+];
+
+export const BRILLANO_SHOP_CATALOG: BrillanoShopItem[] = [
+  {
+    id: 'potion',
+    name: 'Poción del Alba',
+    description: 'Restaura +40 PS de salud al instante.',
+    cost: 10,
+  },
+  {
+    id: 'sword',
+    name: 'Forja de Filo Solar',
+    description: 'Aumenta permanentemente el daño de espada (+35% por nivel).',
+    cost: 22,
+    maxLevel: 3,
+  },
+  {
+    id: 'staff',
+    name: 'Prisma del Báculo',
+    description: 'Aumenta permanentemente el poder mágico del báculo (+35% por nivel).',
+    cost: 22,
+    maxLevel: 3,
+  },
+  {
+    id: 'vitality',
+    name: 'Amuleto de Vitalidad',
+    description: 'Añade +20 PS máximos permanentes y cura al instante.',
+    cost: 30,
+    maxLevel: 3,
+  },
+];
 
 export const DEFAULT_SETTINGS: GameSettings = {
   brightness: 1.08,
@@ -16,7 +103,7 @@ export const CAMPAIGN_ACTS: CampaignActInfo[] = [
     code: 'Prólogo',
     title: 'El Asalto al Santuario',
     estimatedHours: '1 h',
-    summary: 'Aranel y Nadia defienden los Brillanos del ataque aéreo de Drevon y sus duendecillos.',
+    summary: 'Aranel y Nadia enfrentan 4 fases contra Drevon y sus oleadas mientras recolectan Brillanos.',
     playable: true,
   },
   {
@@ -24,7 +111,7 @@ export const CAMPAIGN_ACTS: CampaignActInfo[] = [
     code: 'Acto I',
     title: 'El Despertar del Claro del Alba',
     estimatedHours: '8 h',
-    summary: 'Tras el rapto de Nadia, Aranel despierta en el Valle de los Ecos y rastrea los primeros fragmentos.',
+    summary: 'Tras el rapto de Nadia, Aranel despierta en el Valle de los Ecos y usa sus Brillanos para fortalecerse.',
     playable: true,
   },
   {
@@ -72,7 +159,7 @@ export const CAMPAIGN_ACTS: CampaignActInfo[] = [
     code: 'Acto VII',
     title: 'El Trono Dracónido y la Luz Final',
     estimatedHours: '8 h',
-    summary: 'Batalla final definitiva contra Drevon para restaurar los Brillanos del mundo.',
+    summary: 'Batalla final definitiva contra Drevon para restaurar la paz y los Brillanos del mundo.',
     playable: false,
   },
 ];
@@ -162,20 +249,193 @@ export function computeMovementSpeed(baseSpeed: number, isCrouching: boolean, is
   return speed;
 }
 
-export function shouldTriggerPrologueTwist(drevonHp: number, drevonMaxHp: number): boolean {
+export function getDrevonWaveSpec(phase: number): DrevonWaveSpec {
+  const idx = Math.max(0, Math.min(PROLOGUE_BOSS_WAVES.length - 1, Math.floor(phase) - 1));
+  return PROLOGUE_BOSS_WAVES[idx];
+}
+
+export interface DrevonDamageResolution {
+  appliedDamage: number;
+  blockedByShield: boolean;
+  nextHp: number;
+  nextPhase: number;
+  phaseAdvanced: boolean;
+  nextShieldActive: boolean;
+  triggerTwist: boolean;
+}
+
+/**
+ * Pure 4-phase Drevon combat resolver:
+ * - While Drevon's Arcane Shield is active (enemy wave still alive), all damage is blocked (0 dmg).
+ * - Once the wave is cleared, Drevon can be damaged down to his current phase floor (75% -> 50% -> 25% -> 0%).
+ * - Reaching a phase floor advances Drevon to the next phase and re-activates his Arcane Shield for the next wave.
+ * - Dropping Drevon to <= 0 HP in Phase 4 triggers the Prologue kidnapping twist!
+ */
+export function resolveDrevonPhaseDamage(
+  currentHp: number,
+  maxHp: number,
+  currentPhase: number,
+  shieldActive: boolean,
+  incomingDamage: number
+): DrevonDamageResolution {
+  const safeMax = Math.max(1, maxHp);
+  const clampedPhase = Math.max(1, Math.min(DREVON_TOTAL_PHASES, Math.floor(currentPhase)));
+
+  if (shieldActive) {
+    return {
+      appliedDamage: 0,
+      blockedByShield: true,
+      nextHp: currentHp,
+      nextPhase: clampedPhase,
+      phaseAdvanced: false,
+      nextShieldActive: true,
+      triggerTwist: false,
+    };
+  }
+
+  const spec = getDrevonWaveSpec(clampedPhase);
+  const floorHp = Math.round(safeMax * spec.hpFloorRatio);
+  const rawNext = Math.max(floorHp, currentHp - Math.max(0, incomingDamage));
+  const appliedDamage = Math.max(0, currentHp - rawNext);
+
+  if (clampedPhase < DREVON_TOTAL_PHASES && rawNext <= floorHp) {
+    return {
+      appliedDamage,
+      blockedByShield: false,
+      nextHp: floorHp,
+      nextPhase: clampedPhase + 1,
+      phaseAdvanced: true,
+      nextShieldActive: true,
+      triggerTwist: false,
+    };
+  }
+
+  const triggerTwist = clampedPhase >= DREVON_TOTAL_PHASES && rawNext <= 0;
+  return {
+    appliedDamage,
+    blockedByShield: false,
+    nextHp: rawNext,
+    nextPhase: clampedPhase,
+    phaseAdvanced: false,
+    nextShieldActive: false,
+    triggerTwist,
+  };
+}
+
+/** Legacy helper preserved for compatibility: Phase 4 completion triggers Prologue twist */
+export function shouldTriggerPrologueTwist(drevonHp: number, drevonMaxHp: number, drevonPhase = DREVON_TOTAL_PHASES): boolean {
   if (drevonMaxHp <= 0) return false;
-  return drevonHp / drevonMaxHp <= 0.25;
+  return drevonPhase >= DREVON_TOTAL_PHASES && drevonHp <= 0;
+}
+
+export function getEnemyBrillanoDropCount(variant: 'chaser' | 'ranged' | 'brute'): number {
+  if (variant === 'brute') return 5;
+  if (variant === 'ranged') return 3;
+  return 2;
 }
 
 export function computeAttackDamage(
   weapon: 'sword' | 'staff' | 'special',
   comboStep: number,
-  isCrouching: boolean
+  isCrouching: boolean,
+  upgrades: PlayerUpgrades = DEFAULT_UPGRADES
 ): number {
-  if (weapon === 'special') return 28;
-  if (weapon === 'staff') return 18;
+  const swordMult = 1 + (Math.max(1, upgrades.swordLevel) - 1) * 0.35;
+  const staffMult = 1 + (Math.max(1, upgrades.staffLevel) - 1) * 0.35;
+
+  if (weapon === 'special') {
+    return Math.round(28 * ((swordMult + staffMult) * 0.5));
+  }
+  if (weapon === 'staff') {
+    return Math.round(18 * staffMult);
+  }
   const base = comboStep === 3 ? 24 : 15;
-  return isCrouching ? Math.round(base * 1.15) : base;
+  const boosted = base * swordMult;
+  return Math.round(isCrouching ? boosted * 1.15 : boosted);
+}
+
+export interface BrillanoPurchaseState {
+  brillanos: number;
+  playerHp: number;
+  playerMaxHp: number;
+  upgrades: PlayerUpgrades;
+}
+
+export interface BrillanoPurchaseResult {
+  ok: boolean;
+  reason?: 'insufficient_funds' | 'max_level' | 'full_health' | 'unknown_item';
+  nextState: BrillanoPurchaseState;
+}
+
+/** Pure Brillano currency shop transaction resolver */
+export function resolveBrillanoPurchase(
+  state: BrillanoPurchaseState,
+  itemId: BrillanoShopItemId
+): BrillanoPurchaseResult {
+  const item = BRILLANO_SHOP_CATALOG.find((i) => i.id === itemId);
+  if (!item) {
+    return { ok: false, reason: 'unknown_item', nextState: state };
+  }
+
+  const nextUpgrades: PlayerUpgrades = { ...state.upgrades };
+  let cost = item.cost;
+
+  if (itemId === 'sword') {
+    if (nextUpgrades.swordLevel >= (item.maxLevel ?? 3)) {
+      return { ok: false, reason: 'max_level', nextState: state };
+    }
+    cost = item.cost + (nextUpgrades.swordLevel - 1) * 14;
+  } else if (itemId === 'staff') {
+    if (nextUpgrades.staffLevel >= (item.maxLevel ?? 3)) {
+      return { ok: false, reason: 'max_level', nextState: state };
+    }
+    cost = item.cost + (nextUpgrades.staffLevel - 1) * 14;
+  } else if (itemId === 'vitality') {
+    if (nextUpgrades.vitalityLevel >= (item.maxLevel ?? 3)) {
+      return { ok: false, reason: 'max_level', nextState: state };
+    }
+    cost = item.cost + (nextUpgrades.vitalityLevel - 1) * 16;
+  } else if (itemId === 'potion' && state.playerHp >= state.playerMaxHp) {
+    return { ok: false, reason: 'full_health', nextState: state };
+  }
+
+  if (state.brillanos < cost) {
+    return { ok: false, reason: 'insufficient_funds', nextState: state };
+  }
+
+  let nextHp = state.playerHp;
+  let nextMaxHp = state.playerMaxHp;
+
+  if (itemId === 'potion') {
+    nextHp = Math.min(nextMaxHp, nextHp + 40);
+  } else if (itemId === 'sword') {
+    nextUpgrades.swordLevel += 1;
+  } else if (itemId === 'staff') {
+    nextUpgrades.staffLevel += 1;
+  } else if (itemId === 'vitality') {
+    nextUpgrades.vitalityLevel += 1;
+    nextMaxHp += 20;
+    nextHp = Math.min(nextMaxHp, nextHp + 20);
+  }
+
+  return {
+    ok: true,
+    nextState: {
+      brillanos: state.brillanos - cost,
+      playerHp: nextHp,
+      playerMaxHp: nextMaxHp,
+      upgrades: nextUpgrades,
+    },
+  };
+}
+
+export function getShopItemCurrentCost(itemId: BrillanoShopItemId, upgrades: PlayerUpgrades): number {
+  const item = BRILLANO_SHOP_CATALOG.find((i) => i.id === itemId);
+  if (!item) return 0;
+  if (itemId === 'sword') return item.cost + (Math.max(1, upgrades.swordLevel) - 1) * 14;
+  if (itemId === 'staff') return item.cost + (Math.max(1, upgrades.staffLevel) - 1) * 14;
+  if (itemId === 'vitality') return item.cost + (Math.max(1, upgrades.vitalityLevel) - 1) * 16;
+  return item.cost;
 }
 
 export function isAct1ObjectiveComplete(
@@ -205,6 +465,19 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
   };
 
   const posObj = (obj.playerPos && typeof obj.playerPos === 'object' ? obj.playerPos : {}) as Record<string, unknown>;
+  const rawUpg = (obj.upgrades && typeof obj.upgrades === 'object' ? obj.upgrades : {}) as Record<string, unknown>;
+  const upgrades: PlayerUpgrades = {
+    swordLevel:
+      typeof rawUpg.swordLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.swordLevel))) : 1,
+    staffLevel:
+      typeof rawUpg.staffLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.staffLevel))) : 1,
+    vitalityLevel:
+      typeof rawUpg.vitalityLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.vitalityLevel))) : 1,
+  };
+  const maxHp =
+    typeof obj.playerMaxHp === 'number' && obj.playerMaxHp >= 100
+      ? Math.min(200, Math.round(obj.playerMaxHp))
+      : 100 + (upgrades.vitalityLevel - 1) * 20;
 
   return {
     version: 1,
@@ -214,13 +487,18 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     actNumber: typeof obj.actNumber === 'number' ? obj.actNumber : worldId === 'alba' ? 1 : 0,
     actTitle: typeof obj.actTitle === 'string' ? obj.actTitle : worldId === 'alba' ? 'Acto I: El Claro del Alba' : 'Prólogo: El Santuario',
     brillanos: typeof obj.brillanos === 'number' && obj.brillanos >= 0 ? Math.floor(obj.brillanos) : 0,
-    playerHp: typeof obj.playerHp === 'number' && obj.playerHp > 0 ? Math.min(100, Math.round(obj.playerHp)) : 100,
-    playerMaxHp: typeof obj.playerMaxHp === 'number' && obj.playerMaxHp > 0 ? Math.round(obj.playerMaxHp) : 100,
+    playerHp: typeof obj.playerHp === 'number' && obj.playerHp > 0 ? Math.min(maxHp, Math.round(obj.playerHp)) : maxHp,
+    playerMaxHp: maxHp,
     defeatedEnemies: typeof obj.defeatedEnemies === 'number' && obj.defeatedEnemies >= 0 ? Math.floor(obj.defeatedEnemies) : 0,
     playerPos: {
       x: typeof posObj.x === 'number' && Number.isFinite(posObj.x) ? posObj.x : 0,
       z: typeof posObj.z === 'number' && Number.isFinite(posObj.z) ? posObj.z : 6,
     },
+    upgrades,
+    drevonPhase:
+      typeof obj.drevonPhase === 'number'
+        ? Math.max(1, Math.min(DREVON_TOTAL_PHASES, Math.floor(obj.drevonPhase)))
+        : 1,
     settings,
   };
 }
@@ -482,6 +760,8 @@ export function createInitialNewGameSave(settings: GameSettings): SaveData {
     playerMaxHp: 100,
     defeatedEnemies: 0,
     playerPos: { x: -1.6, z: 5.2 },
+    upgrades: { ...DEFAULT_UPGRADES },
+    drevonPhase: 1,
     settings: { ...settings },
   };
 }

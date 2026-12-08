@@ -11,6 +11,7 @@ export interface HumanoidRig {
   rightLeg: THREE.Group;
   leftKnee?: THREE.Group;
   rightKnee?: THREE.Group;
+  hatTailPivot?: THREE.Group;
   swordPivot: THREE.Group;
   staffPivot?: THREE.Group;
   capePivot?: THREE.Group;
@@ -33,6 +34,8 @@ export interface DrevonRig {
   orbMesh: THREE.Mesh;
   lightningGroup: THREE.Group;
   auraRing: THREE.Mesh;
+  shieldDome: THREE.Mesh;
+  shieldRing: THREE.Mesh;
   baseEmissiveIntensity: number;
   materials: THREE.Material[];
   hitFlashMaterials: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
@@ -45,6 +48,8 @@ export interface GoblinRig {
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee?: THREE.Group;
+  rightKnee?: THREE.Group;
   telegraphRing: THREE.Mesh;
   baseEmissiveIntensity: number;
   materials: THREE.Material[];
@@ -429,26 +434,37 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
     headGroup.add(lock);
   }
 
-  // Signature Red Winter Elf Hat with fluffy white fur brim, drooping tail + pom-pom + white 'A'
+  // Signature Red Winter Elf Hat with fluffy white fur brim, articulated bouncing tail + pom-pom + white 'A'
   const hatBrim = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.068, 12, 28), furMat);
   hatBrim.rotation.x = Math.PI / 2 - 0.22;
   hatBrim.position.set(0, 0.42, -0.015);
   headGroup.add(hatBrim);
 
+  const hatTailPivot = new THREE.Group();
+  hatTailPivot.position.set(0, 0.41, -0.015);
+  headGroup.add(hatTailPivot);
+
   const hatCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.41, -0.015),
-    new THREE.Vector3(-0.04, 0.65, -0.04),
-    new THREE.Vector3(-0.18, 0.75, -0.10),
-    new THREE.Vector3(-0.34, 0.59, -0.15),
-    new THREE.Vector3(-0.40, 0.41, -0.14),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(-0.04, 0.24, -0.025),
+    new THREE.Vector3(-0.18, 0.34, -0.085),
+    new THREE.Vector3(-0.34, 0.18, -0.135),
+    new THREE.Vector3(-0.40, 0.0, -0.125),
   ]);
   const hatMesh = new THREE.Mesh(createTaperedCurveGeometry(hatCurve, 0.255, 0.038, 22, 18, 0.85), hatMat);
   hatMesh.castShadow = true;
-  headGroup.add(hatMesh);
+  hatTailPivot.add(hatMesh);
 
-  const pomPom = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 14), furMat);
-  pomPom.position.set(-0.41, 0.38, -0.14);
-  headGroup.add(pomPom);
+  const pomPom = new THREE.Mesh(new THREE.SphereGeometry(0.086, 16, 14), furMat);
+  pomPom.position.set(-0.41, -0.03, -0.125);
+  hatTailPivot.add(pomPom);
+
+  // Subtle gold trim buttons along Aranel's crimson velvet coat front
+  for (let b = 0; b < 3; b++) {
+    const stud = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), goldMat);
+    stud.position.set(0.068, 1.32 - b * 0.14, 0.225);
+    bodyGroup.add(stud);
+  }
 
   // Curved white serif 'A' emblem stitched smoothly on the front of Aranel's red hat
   const hatLetterMat = new THREE.MeshBasicMaterial({
@@ -643,6 +659,7 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
     rightLeg,
     leftKnee,
     rightKnee,
+    hatTailPivot,
     swordPivot,
     staffPivot,
     staffCrystal,
@@ -758,10 +775,17 @@ export function createNadiaRig(textures: ProceduralTextures): HumanoidRig {
   hoodBack.position.set(0, 1.44, -0.18);
   bodyGroup.add(hoodBack);
 
-  const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.024, 16), bronzeMat);
+  const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.024, 16), bronzeMat);
   brooch.rotation.x = Math.PI / 2;
   brooch.position.set(0, 1.43, 0.215);
   bodyGroup.add(brooch);
+
+  const broochGem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.028, 0),
+    new THREE.MeshBasicMaterial({ color: 0x62f2ff })
+  );
+  broochGem.position.set(0, 1.43, 0.232);
+  bodyGroup.add(broochGem);
 
   // Organic wind-swept hooded cloak OPEN IN FRONT with graceful asymmetrical curve (matching reference!)
   const capePivot = new THREE.Group();
@@ -1254,6 +1278,21 @@ export function createDrevonRig(textures: ProceduralTextures): DrevonRig {
     membrane.castShadow = true;
     wing.add(membrane);
 
+    // Sculpted dragon wing finger ribs radiating cleanly down to the scalloped tips
+    const ribTargets: Array<[number, number]> = [
+      [1.32, -0.84],
+      [0.64, -0.92],
+      [1.92, -0.08],
+    ];
+    for (const [rx, ry] of ribTargets) {
+      const ribCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(sx * 1.38, 0.82, -0.05),
+        new THREE.Vector3(sx * ((1.38 + rx) * 0.52), (0.82 + ry) * 0.48, -0.14),
+        new THREE.Vector3(sx * rx, ry, -0.02),
+      ]);
+      wing.add(new THREE.Mesh(createTaperedCurveGeometry(ribCurve, 0.036, 0.012, 10, 6), hornMat));
+    }
+
     return wing;
   };
 
@@ -1358,6 +1397,36 @@ export function createDrevonRig(textures: ProceduralTextures): DrevonRig {
   auraRing.visible = false;
   root.add(auraRing);
 
+  // Shimmering Arcane Invulnerability Shield Dome (active while Drevon's enemy wave stands!)
+  const shieldDome = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(2.15, 2),
+    new THREE.MeshBasicMaterial({
+      color: 0xb95cff,
+      transparent: true,
+      opacity: 0.24,
+      wireframe: false,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  shieldDome.position.set(0, 1.75, 0);
+  shieldDome.visible = false;
+  bodyGroup.add(shieldDome);
+
+  const shieldRing = new THREE.Mesh(
+    new THREE.TorusGeometry(2.22, 0.055, 10, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x62f2ff,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    })
+  );
+  shieldRing.rotation.x = Math.PI / 2;
+  shieldRing.position.set(0, 1.75, 0);
+  shieldRing.visible = false;
+  bodyGroup.add(shieldRing);
+
   root.scale.setScalar(0.95);
 
   return {
@@ -1372,6 +1441,8 @@ export function createDrevonRig(textures: ProceduralTextures): DrevonRig {
     orbMesh,
     lightningGroup,
     auraRing,
+    shieldDome,
+    shieldRing,
     baseEmissiveIntensity: 0,
     materials: hitFlashMaterials,
     hitFlashMaterials,
@@ -1402,19 +1473,22 @@ export function createGoblinRig(
   const eyeMat = new THREE.MeshBasicMaterial({ color: variant === 'ranged' ? 0xd87eff : 0xffd23a });
   const hitFlashMaterials: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [skinMat, tunicMat];
 
-  // Articulated hunched goblin legs
+  // Articulated hunched goblin legs with real knees for lively bounding sprint
   const leftLegRig = buildArticulatedLeg(textures, skinHex, 0x483122, 0x62442e, 0.24);
   const leftLeg = leftLegRig.hip;
+  const leftKnee = leftLegRig.knee;
   leftLeg.scale.setScalar(0.82);
   leftLeg.position.set(-0.16, 0.60, 0);
   const rightLegRig = buildArticulatedLeg(textures, skinHex, 0x483122, 0x62442e, 0.24);
   const rightLeg = rightLegRig.hip;
+  const rightKnee = rightLegRig.knee;
   rightLeg.scale.setScalar(0.82);
   rightLeg.position.set(0.16, 0.60, 0);
   bodyGroup.add(leftLeg, rightLeg);
 
   const beltMat = makeToonMat(textures, { color: 0x3b2416 });
   const boneMat = makeToonMat(textures, { color: 0xeae0c8 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x5c6472, roughness: 0.4, metalness: 0.72 });
   const fangMat = new THREE.MeshBasicMaterial({ color: 0xfff8e8 });
 
   // Sculpted hunched Bokoblin torso + ragged leather vest & stitched belt
@@ -1436,11 +1510,21 @@ export function createGoblinRig(
   gBelt.position.set(0, 0.66, 0.02);
   bodyGroup.add(gBelt);
 
-  // Scavenged shoulder pauldron + spiked crest (gives instant Zelda Bokoblin charm!)
-  const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), boneMat);
+  // Archetype-specific shoulder gear & headgear (makes Scouts, Mystics, and Brutes pop!)
+  const pauldron = new THREE.Mesh(
+    new THREE.SphereGeometry(0.13, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6),
+    variant === 'brute' ? ironMat : boneMat
+  );
   pauldron.position.set(-0.26, 1.02, 0.03);
   pauldron.rotation.z = 0.45;
   bodyGroup.add(pauldron);
+
+  if (variant === 'brute') {
+    const pauldronR = pauldron.clone();
+    pauldronR.position.set(0.26, 1.02, 0.03);
+    pauldronR.rotation.z = -0.45;
+    bodyGroup.add(pauldronR);
+  }
 
   // Expressive goblin head with snout, mischievous fang grin, huge swept ears & fierce glowing eyes
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.255, 20, 16), skinMat);
@@ -1449,7 +1533,7 @@ export function createGoblinRig(
   head.castShadow = true;
   bodyGroup.add(head);
 
-  // Protruding goblin snout + tiny white fangs + dark grin
+  // Protruding goblin snout + tiny white fangs
   const gSnout = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), skinMat);
   gSnout.scale.set(1.25, 0.72, 1.05);
   gSnout.position.set(0, 1.18, 0.29);
@@ -1461,18 +1545,40 @@ export function createGoblinRig(
     bodyGroup.add(fang);
   }
 
-  // Swept Bokoblin horn-crest or wizard hood peak
-  const hornCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 1.44, 0.05),
-    new THREE.Vector3(0, 1.62, -0.06),
-    new THREE.Vector3(0, 1.72, -0.22),
-  ]);
-  bodyGroup.add(
-    new THREE.Mesh(
-      createTaperedCurveGeometry(hornCurve, 0.065, 0.014, 10, 8),
-      variant === 'ranged' ? tunicMat : boneMat
-    )
-  );
+  // Archetype headgear: Iron horned helmet (Brute), Mystic hood + violet gem (Ranged), Bokoblin horn-crest (Chaser)
+  if (variant === 'brute') {
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.275, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), ironMat);
+    helm.position.set(0, 1.27, 0.08);
+    bodyGroup.add(helm);
+    for (const sx of [-1, 1]) {
+      const hHorn = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.28, 7), boneMat);
+      hHorn.position.set(sx * 0.23, 1.44, 0.08);
+      hHorn.rotation.z = sx * -0.58;
+      bodyGroup.add(hHorn);
+    }
+  } else if (variant === 'ranged') {
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.56, 12), tunicMat);
+    hood.position.set(0, 1.56, -0.02);
+    hood.rotation.x = -0.35;
+    bodyGroup.add(hood);
+    const hoodGem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.052, 0),
+      new THREE.MeshBasicMaterial({ color: 0xe688ff })
+    );
+    hoodGem.position.set(0, 1.42, 0.29);
+    bodyGroup.add(hoodGem);
+  } else {
+    const headband = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.028, 8, 18), makeToonMat(textures, { color: 0xa6262e }));
+    headband.rotation.x = Math.PI / 2 - 0.14;
+    headband.position.set(0, 1.36, 0.08);
+    bodyGroup.add(headband);
+    const hornCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 1.44, 0.05),
+      new THREE.Vector3(0, 1.62, -0.06),
+      new THREE.Vector3(0, 1.72, -0.22),
+    ]);
+    bodyGroup.add(new THREE.Mesh(createTaperedCurveGeometry(hornCurve, 0.065, 0.014, 10, 8), boneMat));
+  }
 
   const earCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
@@ -1568,6 +1674,8 @@ export function createGoblinRig(
     rightArm,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
     telegraphRing,
     baseEmissiveIntensity: 0,
     materials: hitFlashMaterials,
@@ -1575,44 +1683,58 @@ export function createGoblinRig(
   };
 }
 
-/** Luminous faceted Brillano crystal collectible with dual-tone magical glow */
+/** Luminous faceted Brillano coin-crystal currency collectible with dual-tone magical glow */
 export function createBrillanoMesh(colorMode: 'cyan' | 'gold' = 'cyan'): THREE.Group {
   const group = new THREE.Group();
 
+  const cluster = new THREE.Group();
+  cluster.name = 'crystalCluster';
+  cluster.position.y = 0.85;
+  group.add(cluster);
+
   const lowerMat = new THREE.MeshStandardMaterial({
-    color: colorMode === 'cyan' ? 0x45e8ff : 0x5be3ff,
-    emissive: colorMode === 'cyan' ? 0x10a4ff : 0x2088ff,
+    color: colorMode === 'cyan' ? 0x45e8ff : 0xffcf4a,
+    emissive: colorMode === 'cyan' ? 0x10a4ff : 0xff9810,
     emissiveIntensity: 1.55,
-    roughness: 0.12,
-    metalness: 0.18,
+    roughness: 0.14,
+    metalness: 0.28,
   });
   const upperMat = new THREE.MeshStandardMaterial({
-    color: colorMode === 'cyan' ? 0xffe47a : 0xffbe38,
-    emissive: colorMode === 'cyan' ? 0xffa624 : 0xff8c10,
-    emissiveIntensity: 1.75,
+    color: colorMode === 'cyan' ? 0xffe47a : 0xffd257,
+    emissive: colorMode === 'cyan' ? 0xffa624 : 0xff9e18,
+    emissiveIntensity: 1.85,
     roughness: 0.12,
-    metalness: 0.24,
+    metalness: 0.36,
+  });
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xf7d26a,
+    roughness: 0.2,
+    metalness: 0.88,
   });
 
-  const lower = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.44, 6), lowerMat);
+  const lower = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.36, 6), lowerMat);
   lower.rotation.x = Math.PI;
-  lower.position.y = -0.2;
-  group.add(lower);
+  lower.position.y = -0.17;
+  cluster.add(lower);
 
-  const upper = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.54, 6), upperMat);
-  upper.position.y = 0.26;
-  group.add(upper);
+  const upper = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.44, 6), upperMat);
+  upper.position.y = 0.21;
+  cluster.add(upper);
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.022, 8, 24),
+  // Gleaming golden currency medallion ring framing the Brillano crystal
+  const coinRim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.032, 10, 24), rimMat);
+  cluster.add(coinRim);
+
+  const auraRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.46, 0.018, 8, 24),
     new THREE.MeshBasicMaterial({
       color: colorMode === 'cyan' ? 0x7ef2ff : 0xffe07d,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.52,
     })
   );
-  ring.rotation.x = Math.PI / 2;
-  group.add(ring);
+  auraRing.rotation.x = Math.PI / 2;
+  cluster.add(auraRing);
 
   return group;
 }

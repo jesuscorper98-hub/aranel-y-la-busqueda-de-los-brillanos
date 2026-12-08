@@ -26,6 +26,22 @@ export interface SubtitleState {
   accent?: 'crimson' | 'cyan' | 'violet' | 'gold';
 }
 
+export interface PlayerUpgrades {
+  swordLevel: number; // 1..3
+  staffLevel: number; // 1..3
+  vitalityLevel: number; // 1..3
+}
+
+export type BrillanoShopItemId = 'potion' | 'sword' | 'staff' | 'vitality';
+
+export interface BrillanoShopItem {
+  id: BrillanoShopItemId;
+  name: string;
+  description: string;
+  cost: number;
+  maxLevel?: number;
+}
+
 export interface SaveData {
   version: number;
   savedAt: string;
@@ -38,6 +54,8 @@ export interface SaveData {
   playerMaxHp: number;
   defeatedEnemies: number;
   playerPos: { x: number; z: number };
+  upgrades?: PlayerUpgrades;
+  drevonPhase?: number;
   settings: GameSettings;
 }
 
@@ -58,6 +76,7 @@ export interface HudSnapshot {
   playerMaxHp: number;
   stamina: number;
   brillanos: number;
+  upgrades: PlayerUpgrades;
   act1BrillanosTarget: number;
   act1BrillanosCollected: number;
   defeatedEnemies: number;
@@ -68,6 +87,11 @@ export interface HudSnapshot {
   activeWeapon: 'sword' | 'staff';
   drevonHp: number;
   drevonMaxHp: number;
+  drevonPhase: number; // 1..4
+  drevonTotalPhases: number; // 4
+  drevonShieldActive: boolean;
+  waveEnemiesRemaining: number;
+  waveEnemiesTotal: number;
   showBossBar: boolean;
   nadiaPresent: boolean;
   objectiveTitle: string;

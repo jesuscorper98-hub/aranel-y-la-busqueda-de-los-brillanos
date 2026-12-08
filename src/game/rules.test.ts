@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   CAMPAIGN_ACTS,
   DEFAULT_SETTINGS,
+  DEFAULT_UPGRADES,
+  DREVON_TOTAL_PHASES,
+  PROLOGUE_BOSS_WAVES,
   clampBrightness,
   computeAttackDamage,
   computeChromaKeyPixel,
@@ -11,11 +14,15 @@ import {
   computeMovementSpeed,
   createInitialNewGameSave,
   detectDeviceProfile,
+  getEnemyBrillanoDropCount,
+  getShopItemCurrentCost,
   groundHeightAt,
   isAct1ObjectiveComplete,
   isLandscapeOrientation,
   parseSaveData,
   resolveAdaptiveQualityProfile,
+  resolveBrillanoPurchase,
+  resolveDrevonPhaseDamage,
   resolveTouchJoystickZone,
   serializeSaveData,
   shouldShowTouchControls,
@@ -61,15 +68,96 @@ test('terrain height function keeps central clearings flat and smoothly raises o
   assert.ok(outerAlba > 6);
 });
 
-test('crouch and lock-on modulate speed; prologue twist triggers at <= 25% Drevon HP', () => {
+test('crouch, lock-on, upgrades modulate speed & damage; prologue twist triggers after Phase 4', () => {
   assert.ok(computeMovementSpeed(8, true, false) < computeMovementSpeed(8, false, false));
-  assert.equal(shouldTriggerPrologueTwist(100, 200), false);
-  assert.equal(shouldTriggerPrologueTwist(51, 200), false);
-  assert.equal(shouldTriggerPrologueTwist(50, 200), true);
-  assert.equal(shouldTriggerPrologueTwist(0, 200), true);
+  assert.equal(shouldTriggerPrologueTwist(100, 320, 2), false);
+  assert.equal(shouldTriggerPrologueTwist(1, 320, 4), false);
+  assert.equal(shouldTriggerPrologueTwist(0, 320, 4), true);
 
   assert.ok(computeAttackDamage('sword', 3, false) > computeAttackDamage('sword', 1, false));
   assert.ok(computeAttackDamage('sword', 1, true) > computeAttackDamage('sword', 1, false));
+  assert.ok(
+    computeAttackDamage('sword', 1, false, { ...DEFAULT_UPGRADES, swordLevel: 2 }) >
+      computeAttackDamage('sword', 1, false, DEFAULT_UPGRADES)
+  );
+  assert.ok(
+    computeAttackDamage('staff', 1, false, { ...DEFAULT_UPGRADES, staffLevel: 3 }) >
+      computeAttackDamage('staff', 1, false, DEFAULT_UPGRADES)
+  );
+});
+
+test('Drevon 4-phase battle blocks all damage while shielded and progresses cleanly across 4 phases', () => {
+  assert.equal(DREVON_TOTAL_PHASES, 4);
+  assert.equal(PROLOGUE_BOSS_WAVES.length, 4);
+
+  const maxHp = 320;
+  // Shield active -> 0 damage, blocked
+  const blocked = resolveDrevonPhaseDamage(320, maxHp, 1, true, 50);
+  assert.equal(blocked.blockedByShield, true);
+  assert.equal(blocked.appliedDamage, 0);
+  assert.equal(blocked.nextHp, 320);
+  assert.equal(blocked.nextPhase, 1);
+
+  // Shield broken in Phase 1 -> overkill clamps to 75% floor (240), advances to Phase 2 with shield restored
+  const p1Clear = resolveDrevonPhaseDamage(320, maxHp, 1, false, 150);
+  assert.equal(p1Clear.blockedByShield, false);
+  assert.equal(p1Clear.nextHp, 240);
+  assert.equal(p1Clear.nextPhase, 2);
+  assert.equal(p1Clear.phaseAdvanced, true);
+  assert.equal(p1Clear.nextShieldActive, true);
+  assert.equal(p1Clear.triggerTwist, false);
+
+  // Phase 2 clear -> clamps to 50% (160), advances to Phase 3
+  const p2Clear = resolveDrevonPhaseDamage(240, maxHp, 2, false, 95);
+  assert.equal(p2Clear.nextHp, 160);
+  assert.equal(p2Clear.nextPhase, 3);
+  assert.equal(p2Clear.phaseAdvanced, true);
+
+  // Phase 3 clear -> clamps to 25% (80), advances to Phase 4
+  const p3Clear = resolveDrevonPhaseDamage(160, maxHp, 3, false, 120);
+  assert.equal(p3Clear.nextHp, 80);
+  assert.equal(p3Clear.nextPhase, 4);
+  assert.equal(p3Clear.phaseAdvanced, true);
+
+  // Phase 4 clear -> reaches 0 HP and triggers Prologue kidnapping twist!
+  const p4Clear = resolveDrevonPhaseDamage(80, maxHp, 4, false, 90);
+  assert.equal(p4Clear.nextHp, 0);
+  assert.equal(p4Clear.triggerTwist, true);
+});
+
+test('Brillanos act as currency: enemy drops scale and shop purchases deduct coins & apply upgrades', () => {
+  assert.ok(getEnemyBrillanoDropCount('brute') > getEnemyBrillanoDropCount('ranged'));
+  assert.ok(getEnemyBrillanoDropCount('ranged') > getEnemyBrillanoDropCount('chaser'));
+
+  const startState = {
+    brillanos: 40,
+    playerHp: 60,
+    playerMaxHp: 100,
+    upgrades: { ...DEFAULT_UPGRADES },
+  };
+
+  // Buy potion (10 Brillanos -> +40 HP)
+  const potionRes = resolveBrillanoPurchase(startState, 'potion');
+  assert.equal(potionRes.ok, true);
+  assert.equal(potionRes.nextState.brillanos, 30);
+  assert.equal(potionRes.nextState.playerHp, 100);
+
+  // Potion rejected at full health
+  const fullHpRes = resolveBrillanoPurchase(potionRes.nextState, 'potion');
+  assert.equal(fullHpRes.ok, false);
+  assert.equal(fullHpRes.reason, 'full_health');
+
+  // Buy sword upgrade (22 Brillanos -> swordLevel 2, leaves 8 Brillanos)
+  const swordRes = resolveBrillanoPurchase(potionRes.nextState, 'sword');
+  assert.equal(swordRes.ok, true);
+  assert.equal(swordRes.nextState.upgrades.swordLevel, 2);
+  assert.equal(swordRes.nextState.brillanos, 8);
+  assert.ok(getShopItemCurrentCost('sword', swordRes.nextState.upgrades) > 22);
+
+  // Insufficient funds rejected cleanly
+  const brokeRes = resolveBrillanoPurchase(swordRes.nextState, 'vitality');
+  assert.equal(brokeRes.ok, false);
+  assert.equal(brokeRes.reason, 'insufficient_funds');
 });
 
 test('Act I completion and 7-Act campaign structure validate properly', () => {
@@ -78,7 +166,7 @@ test('Act I completion and 7-Act campaign structure validate properly', () => {
   assert.equal(isAct1ObjectiveComplete(5, 5, 4, 4), true);
 });
 
-test('save serialization round-trips valid data and rejects malformed payloads', () => {
+test('save serialization round-trips valid data including upgrades and drevonPhase', () => {
   const payload = serializeSaveData({
     version: 1,
     savedAt: '2026-12-08T10:00:00.000Z',
@@ -86,17 +174,23 @@ test('save serialization round-trips valid data and rejects malformed payloads',
     worldId: 'alba',
     actNumber: 1,
     actTitle: 'Acto I: El Claro del Alba',
-    brillanos: 7,
-    playerHp: 85,
-    playerMaxHp: 100,
-    defeatedEnemies: 5,
+    brillanos: 27,
+    playerHp: 110,
+    playerMaxHp: 120,
+    defeatedEnemies: 15,
     playerPos: { x: 3.5, z: -4.2 },
+    upgrades: { swordLevel: 2, staffLevel: 3, vitalityLevel: 2 },
+    drevonPhase: 3,
     settings: { ...DEFAULT_SETTINGS, brightness: 1.4, musicEnabled: false },
   });
 
   const parsed = parseSaveData(payload);
   assert.ok(parsed);
-  assert.equal(parsed.brillanos, 7);
+  assert.equal(parsed.brillanos, 27);
+  assert.equal(parsed.playerMaxHp, 120);
+  assert.equal(parsed.upgrades?.swordLevel, 2);
+  assert.equal(parsed.upgrades?.staffLevel, 3);
+  assert.equal(parsed.drevonPhase, 3);
   assert.equal(parsed.worldId, 'alba');
   assert.equal(parsed.settings.brightness, 1.4);
   assert.equal(parsed.settings.musicEnabled, false);
@@ -123,37 +217,26 @@ test('adaptive 4K quality profile scales cleanly across desktop, tablet, mobile,
 });
 
 test('chroma-key pixel extraction strips neon magenta/green backgrounds while preserving hero colors', () => {
-  // Pure neon magenta background -> fully transparent
   const magBg = computeChromaKeyPixel(255, 0, 255, 'magenta');
   assert.equal(magBg.a, 0);
-
-  // Aranel crimson coat & golden hair -> fully opaque
   assert.equal(computeChromaKeyPixel(175, 28, 34, 'magenta').a, 255);
   assert.equal(computeChromaKeyPixel(214, 176, 82, 'magenta').a, 255);
-  // Tree lush green foliage -> fully opaque on magenta key
   assert.equal(computeChromaKeyPixel(62, 134, 54, 'magenta').a, 255);
 
-  // Pure neon green background for Drevon -> fully transparent
   const greenBg = computeChromaKeyPixel(0, 255, 0, 'green');
   assert.equal(greenBg.a, 0);
-
-  // Drevon violet lightning & crimson wings -> fully opaque on green key
   assert.equal(computeChromaKeyPixel(208, 120, 255, 'green').a, 255);
   assert.equal(computeChromaKeyPixel(168, 48, 42, 'green').a, 255);
 });
 
 test('floating touch joystick routes left half to move, right half to camera, and blocks any button press', () => {
-  // Left empty half -> ONLY left joystick
   assert.equal(resolveTouchJoystickZone(180, 844, false), 'left');
   assert.equal(resolveTouchJoystickZone(421, 844, false), 'left');
-  // Right empty half -> ONLY right camera joystick (never left!)
   assert.equal(resolveTouchJoystickZone(422, 844, false), 'right');
   assert.equal(resolveTouchJoystickZone(760, 844, false), 'right');
-  // Touching over ANY button on either side -> null (neither joystick activates)
   assert.equal(resolveTouchJoystickZone(120, 844, true), null);
   assert.equal(resolveTouchJoystickZone(760, 844, true), null);
 
-  // Circular clamping & deadzone
   const insideDeadzone = computeJoystickVector(100, 200, 102, 201, 50, 0.08);
   assert.equal(insideDeadzone.x, 0);
   assert.equal(insideDeadzone.y, 0);
@@ -171,6 +254,8 @@ test('creating a new game builds a valid device save slot that round-trips clean
   assert.equal(roundTripped.phase, 'prologue_battle');
   assert.equal(roundTripped.worldId, 'sanctuary');
   assert.equal(roundTripped.playerHp, 100);
+  assert.equal(roundTripped.drevonPhase, 1);
+  assert.equal(roundTripped.upgrades?.swordLevel, 1);
   assert.equal(roundTripped.settings.brightness, 1.25);
 });
 
