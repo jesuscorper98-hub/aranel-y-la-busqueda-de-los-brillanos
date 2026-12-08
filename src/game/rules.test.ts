@@ -7,13 +7,16 @@ import {
   computeAttackDamage,
   computeChromaKeyPixel,
   computeExposureFromBrightness,
+  computeJoystickVector,
   computeMovementSpeed,
+  createInitialNewGameSave,
   detectDeviceProfile,
   groundHeightAt,
   isAct1ObjectiveComplete,
   isLandscapeOrientation,
   parseSaveData,
   resolveAdaptiveQualityProfile,
+  resolveTouchJoystickZone,
   serializeSaveData,
   shouldShowTouchControls,
   shouldTriggerPrologueTwist,
@@ -138,4 +141,37 @@ test('chroma-key pixel extraction strips neon magenta/green backgrounds while pr
   assert.equal(computeChromaKeyPixel(208, 120, 255, 'green').a, 255);
   assert.equal(computeChromaKeyPixel(168, 48, 42, 'green').a, 255);
 });
+
+test('floating touch joystick routes left half to move, right half to camera, and blocks any button press', () => {
+  // Left empty half -> ONLY left joystick
+  assert.equal(resolveTouchJoystickZone(180, 844, false), 'left');
+  assert.equal(resolveTouchJoystickZone(421, 844, false), 'left');
+  // Right empty half -> ONLY right camera joystick (never left!)
+  assert.equal(resolveTouchJoystickZone(422, 844, false), 'right');
+  assert.equal(resolveTouchJoystickZone(760, 844, false), 'right');
+  // Touching over ANY button on either side -> null (neither joystick activates)
+  assert.equal(resolveTouchJoystickZone(120, 844, true), null);
+  assert.equal(resolveTouchJoystickZone(760, 844, true), null);
+
+  // Circular clamping & deadzone
+  const insideDeadzone = computeJoystickVector(100, 200, 102, 201, 50, 0.08);
+  assert.equal(insideDeadzone.x, 0);
+  assert.equal(insideDeadzone.y, 0);
+
+  const clamped = computeJoystickVector(100, 200, 250, 200, 50, 0.08);
+  assert.equal(clamped.x, 1);
+  assert.equal(clamped.y, 0);
+  assert.equal(clamped.dx, 50);
+});
+
+test('creating a new game builds a valid device save slot that round-trips cleanly', () => {
+  const initialSave = createInitialNewGameSave({ ...DEFAULT_SETTINGS, brightness: 1.25 });
+  const roundTripped = parseSaveData(serializeSaveData(initialSave));
+  assert.ok(roundTripped);
+  assert.equal(roundTripped.phase, 'prologue_battle');
+  assert.equal(roundTripped.worldId, 'sanctuary');
+  assert.equal(roundTripped.playerHp, 100);
+  assert.equal(roundTripped.settings.brightness, 1.25);
+});
+
 

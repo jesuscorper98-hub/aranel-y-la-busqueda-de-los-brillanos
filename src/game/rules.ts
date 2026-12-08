@@ -412,3 +412,78 @@ export function computeChromaKeyPixel(
   return { r, g, b, a: 255 };
 }
 
+export type TouchJoystickZone = 'left' | 'right' | null;
+
+/**
+ * Determines which floating virtual joystick activates for a touch-down point:
+ * - Touching on top of ANY button or interactive UI control -> null (never activates a joystick)
+ * - Touching empty screen space on the LEFT half -> 'left' (movement joystick)
+ * - Touching empty screen space on the RIGHT half -> 'right' (camera joystick; never left!)
+ */
+export function resolveTouchJoystickZone(
+  clientX: number,
+  viewportWidth: number,
+  startedOnInteractiveControl: boolean
+): TouchJoystickZone {
+  if (startedOnInteractiveControl) return null;
+  if (!Number.isFinite(clientX) || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return null;
+  }
+  return clientX < viewportWidth * 0.5 ? 'left' : 'right';
+}
+
+export interface JoystickVectorResult {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+/** Clamps a floating joystick drag delta to a circular radius with smooth deadzone */
+export function computeJoystickVector(
+  originX: number,
+  originY: number,
+  currentX: number,
+  currentY: number,
+  maxRadius: number,
+  deadzone = 0.08
+): JoystickVectorResult {
+  const safeRadius = Math.max(1, maxRadius);
+  let dx = currentX - originX;
+  let dy = currentY - originY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > safeRadius) {
+    dx = (dx / dist) * safeRadius;
+    dy = (dy / dist) * safeRadius;
+  }
+  const norm = Math.min(1, dist / safeRadius);
+  if (norm < deadzone) {
+    return { x: 0, y: 0, dx, dy };
+  }
+  return {
+    x: Number((dx / safeRadius).toFixed(4)),
+    y: Number((dy / safeRadius).toFixed(4)),
+    dx,
+    dy,
+  };
+}
+
+/** Builds a clean initial save slot immediately upon creating a new game on this device */
+export function createInitialNewGameSave(settings: GameSettings): SaveData {
+  return {
+    version: 1,
+    savedAt: new Date().toISOString(),
+    phase: 'prologue_battle',
+    worldId: 'sanctuary',
+    actNumber: 0,
+    actTitle: 'Prólogo: Asalto al Santuario',
+    brillanos: 0,
+    playerHp: 100,
+    playerMaxHp: 100,
+    defeatedEnemies: 0,
+    playerPos: { x: -1.6, z: 5.2 },
+    settings: { ...settings },
+  };
+}
+
+

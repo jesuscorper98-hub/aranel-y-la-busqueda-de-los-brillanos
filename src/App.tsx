@@ -13,6 +13,7 @@ import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
 import {
   DEFAULT_SETTINGS,
+  createInitialNewGameSave,
   detectDeviceProfile,
   isLandscapeOrientation,
   loadSavedGame,
@@ -128,9 +129,20 @@ export default function App() {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
 
-    const engine = new GameEngine(mountEl, initialSettingsRef.current, (snapshot) => {
-      setHud(snapshot);
-    });
+    const handleAutoSave = (snap: SaveData) => {
+      if (persistSavedGame(snap)) {
+        setSavedGame(snap);
+      }
+    };
+
+    const engine = new GameEngine(
+      mountEl,
+      initialSettingsRef.current,
+      (snapshot) => {
+        setHud(snapshot);
+      },
+      handleAutoSave
+    );
     engineRef.current = engine;
     engine.setOrientationBlocked(!isLandscapeOrientation(window.innerWidth, window.innerHeight));
 
@@ -140,7 +152,23 @@ export default function App() {
       engine.startNewGame(true);
     }
 
+    const flushSaveOnExit = () => {
+      const snap = engine.createSaveSnapshot();
+      if (snap) {
+        persistSavedGame(snap);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushSaveOnExit();
+      }
+    };
+    window.addEventListener('pagehide', flushSaveOnExit);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
+      window.removeEventListener('pagehide', flushSaveOnExit);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       engine.dispose();
       engineRef.current = null;
     };
@@ -169,8 +197,13 @@ export default function App() {
 
   const handleStartNewGame = useCallback(() => {
     requestSafeLandscapeLock();
+    // Immediately register this newly created game as the device's saved game!
+    const initialSave = createInitialNewGameSave(settings);
+    if (persistSavedGame(initialSave)) {
+      setSavedGame(initialSave);
+    }
     engineRef.current?.startNewGame(false);
-  }, []);
+  }, [settings]);
 
   const handleLoadGame = useCallback((save: SaveData) => {
     requestSafeLandscapeLock();
@@ -203,6 +236,10 @@ export default function App() {
   }, []);
 
   const handleExitToMenu = useCallback(() => {
+    const snap = engineRef.current?.createSaveSnapshot();
+    if (snap) {
+      persistSavedGame(snap);
+    }
     setSavedGame(loadSavedGame());
     engineRef.current?.enterTitleScene();
   }, []);

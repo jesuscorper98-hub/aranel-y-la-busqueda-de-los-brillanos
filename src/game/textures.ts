@@ -653,7 +653,8 @@ function createDragonWingTexture(anisotropy: number): THREE.CanvasTexture {
 
 /**
  * Hand-painted expressive Pixar/Zelda-style face texture mapped onto SphereGeometry.
- * Centered at u=0.5 (x=256); eyes lowered to y=274 so bangs & Aranel's fur brim frame them naturally!
+ * Compensates for 2:1 equirectangular UV aspect (360deg u vs 180deg v) so eyes render
+ * big, luminous, round-almond and expressive instead of squished slits!
  */
 function createPaintedFaceTexture(
   opts: {
@@ -671,160 +672,182 @@ function createPaintedFaceTexture(
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
 
-  // Rich warm painterly skin gradient (no flat pale plastic)
-  const skinGrad = ctx.createRadialGradient(256, 266, 36, 256, 266, 250);
+  // Rich warm painterly skin gradient with subtle forehead-to-jaw sculpting
+  const skinGrad = ctx.createRadialGradient(256, 266, 32, 256, 266, 245);
   skinGrad.addColorStop(0, opts.skinBase);
-  skinGrad.addColorStop(0.68, opts.skinBase);
+  skinGrad.addColorStop(0.65, opts.skinBase);
   skinGrad.addColorStop(1, opts.skinShadow);
   ctx.fillStyle = skinGrad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle nose & under-chin painterly shading
-  const chinGrad = ctx.createRadialGradient(256, 392, 12, 256, 392, 95);
-  chinGrad.addColorStop(0, 'rgba(128, 68, 44, 0.26)');
-  chinGrad.addColorStop(1, 'rgba(128, 68, 44, 0)');
+  // Subtle sculpted under-chin & temple shading
+  const chinGrad = ctx.createRadialGradient(256, 405, 10, 256, 405, 92);
+  chinGrad.addColorStop(0, 'rgba(130, 68, 42, 0.3)');
+  chinGrad.addColorStop(1, 'rgba(130, 68, 42, 0)');
   ctx.fillStyle = chinGrad;
-  ctx.fillRect(150, 310, 212, 150);
+  ctx.fillRect(150, 320, 212, 160);
 
-  // Warm rosy cheek blush
+  // Warm rosy cheek blush (equirectangular aspect: taller in Y)
   for (const cx of [210, 302]) {
-    const blushGrad = ctx.createRadialGradient(cx, 304, 4, cx, 304, 34);
+    ctx.save();
+    ctx.translate(cx, 308);
+    ctx.scale(1, 1.55);
+    const blushGrad = ctx.createRadialGradient(0, 0, 3, 0, 0, 24);
     blushGrad.addColorStop(0, opts.blush);
-    blushGrad.addColorStop(1, 'rgba(210, 105, 85, 0)');
+    blushGrad.addColorStop(1, 'rgba(215, 102, 82, 0)');
     ctx.fillStyle = blushGrad;
     ctx.beginPath();
-    ctx.arc(cx, 304, 34, 0, Math.PI * 2);
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
 
   // Soft natural freckles for Aranel
   if (opts.freckles) {
-    ctx.fillStyle = 'rgba(146, 82, 50, 0.44)';
+    ctx.fillStyle = 'rgba(142, 76, 44, 0.5)';
     const pts = [
-      [212, 298], [220, 304], [206, 306], [226, 297], [216, 310],
-      [294, 298], [302, 305], [286, 304], [308, 298], [296, 310],
-      [252, 296], [260, 297],
+      [212, 304], [220, 314], [206, 318], [227, 302], [216, 324],
+      [294, 304], [302, 315], [286, 314], [308, 304], [296, 324],
+      [251, 306], [261, 308],
     ];
     for (const [fx, fy] of pts) {
       ctx.beginPath();
-      ctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
+      ctx.ellipse(fx, fy, 1.8, 3.0, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Large expressive stylized eyes (y=274 so they stay clearly visible below bangs & hat brim)
+  // Big soulful Pixar/Zelda eyes with 2:1 vertical compensation for SphereGeometry UVs!
   const drawEye = (ex: number, flip: number) => {
-    const ey = 274;
-    // Soft upper eyelid shadow
-    ctx.fillStyle = 'rgba(92, 48, 32, 0.28)';
+    const ey = 264;
+
+    // Soft upper eyelid crease & ambient eye socket shade
+    ctx.fillStyle = 'rgba(102, 52, 34, 0.25)';
     ctx.beginPath();
-    ctx.ellipse(ex, ey - 3, 22, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(ex, ey - 5, 22, 34, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sclera
-    ctx.fillStyle = '#f8f5ef';
+    // Crisp bright sclera
+    ctx.fillStyle = '#fbf8f2';
     ctx.beginPath();
-    ctx.ellipse(ex, ey, 19, 14.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(ex, ey, 18.5, 28, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rich shaded iris
-    const irisGrad = ctx.createRadialGradient(ex, ey + 2, 2, ex, ey, 13.5);
+    // Rich layered luminous iris (stretched vertically by ~1.7x so it renders circular on the 3D sphere)
+    ctx.save();
+    ctx.translate(ex, ey + 2);
+    ctx.scale(1, 1.65);
+    const irisGrad = ctx.createRadialGradient(0, 2, 1.5, 0, 0, 14.5);
     irisGrad.addColorStop(0, opts.eyeColor);
-    irisGrad.addColorStop(0.75, opts.eyeRim);
-    irisGrad.addColorStop(1, '#1c120d');
+    irisGrad.addColorStop(0.68, opts.eyeRim);
+    irisGrad.addColorStop(1, '#1a100c');
     ctx.fillStyle = irisGrad;
     ctx.beginPath();
-    ctx.arc(ex, ey, 12.2, 0, Math.PI * 2);
+    ctx.arc(0, 0, 13.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pupil
-    ctx.fillStyle = '#140e0b';
+    // Inner bright iris glow crescent at bottom
+    ctx.fillStyle = 'rgba(255, 238, 170, 0.34)';
     ctx.beginPath();
-    ctx.arc(ex, ey, 6.2, 0, Math.PI * 2);
+    ctx.arc(0, 5.2, 6.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Bright anime/Pixar dual specular catchlights
+    // Deep dark pupil
+    ctx.fillStyle = '#120b08';
+    ctx.beginPath();
+    ctx.arc(0, -0.5, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright dual Pixar catchlights
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(ex - 4.5, ey - 4.5, 3.6, 0, Math.PI * 2);
+    ctx.arc(-4.6, -5.2, 3.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(ex + 4.5, ey + 3.8, 1.8, 0, Math.PI * 2);
+    ctx.arc(4.8, 4.4, 1.9, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    // Sculpted upper lash line
-    ctx.strokeStyle = '#24140e';
-    ctx.lineWidth = 4.2;
+    // Bold sculpted upper lash line & winged corner
+    ctx.strokeStyle = '#1e100b';
+    ctx.lineWidth = 6.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ex - 20 * flip, ey + 1);
-    ctx.quadraticCurveTo(ex, ey - 17, ex + 20 * flip, ey - 1);
+    ctx.moveTo(ex - 20 * flip, ey + 2);
+    ctx.quadraticCurveTo(ex, ey - 33, ex + 20 * flip, ey - 3);
     ctx.stroke();
 
-    // Soft lower lash contour
-    ctx.strokeStyle = 'rgba(72, 42, 30, 0.45)';
-    ctx.lineWidth = 1.6;
+    // Subtle upper eyelid fold line
+    ctx.strokeStyle = 'rgba(92, 46, 28, 0.45)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.moveTo(ex - 14, ey + 11);
-    ctx.quadraticCurveTo(ex, ey + 15, ex + 14, ey + 11);
+    ctx.moveTo(ex - 15 * flip, ey - 18);
+    ctx.quadraticCurveTo(ex, ey - 38, ex + 16 * flip, ey - 20);
+    ctx.stroke();
+
+    // Soft lower lash line
+    ctx.strokeStyle = 'rgba(72, 40, 26, 0.48)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(ex - 13, ey + 22);
+    ctx.quadraticCurveTo(ex, ey + 29, ex + 13, ey + 22);
     ctx.stroke();
   };
 
-  drawEye(223, 1);
-  drawEye(289, -1);
+  drawEye(224, 1);
+  drawEye(288, -1);
 
-  // Expressive sculpted eyebrows
+  // Expressive sculpted eyebrows arched cleanly above eyes
   ctx.strokeStyle = opts.browColor;
-  ctx.lineWidth = 5.4;
+  ctx.lineWidth = 7.4;
   ctx.lineCap = 'round';
   if (opts.smile === 'determined') {
     ctx.beginPath();
-    ctx.moveTo(202, 248);
-    ctx.quadraticCurveTo(222, 240, 241, 250);
+    ctx.moveTo(203, 218);
+    ctx.quadraticCurveTo(224, 206, 242, 224);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(310, 248);
-    ctx.quadraticCurveTo(290, 240, 271, 250);
+    ctx.moveTo(309, 218);
+    ctx.quadraticCurveTo(288, 206, 270, 224);
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.moveTo(203, 250);
-    ctx.quadraticCurveTo(223, 241, 240, 248);
+    ctx.moveTo(204, 222);
+    ctx.quadraticCurveTo(224, 204, 241, 219);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(309, 250);
-    ctx.quadraticCurveTo(289, 241, 272, 248);
+    ctx.moveTo(308, 222);
+    ctx.quadraticCurveTo(288, 204, 271, 219);
     ctx.stroke();
   }
 
-  // Sculpted soft nose tip & bridge highlight
-  ctx.fillStyle = 'rgba(255, 228, 204, 0.35)';
+  // Sculpted warm nose bridge & tip shadow
+  ctx.fillStyle = 'rgba(255, 232, 210, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(256, 294, 5, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 294, 4.5, 15, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(136, 76, 52, 0.38)';
+  ctx.fillStyle = 'rgba(138, 74, 48, 0.44)';
   ctx.beginPath();
-  ctx.ellipse(256, 307, 8, 4.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 314, 7.5, 5.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Expressive painted lips
+  // Expressive sculpted mouth & soft lip tone
   ctx.strokeStyle = opts.lipColor;
-  ctx.lineWidth = 3.4;
+  ctx.lineWidth = 4.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
   if (opts.smile === 'warm') {
-    ctx.moveTo(239, 326);
-    ctx.quadraticCurveTo(256, 338, 273, 326);
+    ctx.moveTo(239, 342);
+    ctx.quadraticCurveTo(256, 360, 273, 342);
   } else {
-    ctx.moveTo(242, 329);
-    ctx.quadraticCurveTo(256, 326, 270, 329);
+    ctx.moveTo(242, 348);
+    ctx.quadraticCurveTo(256, 342, 270, 348);
   }
   ctx.stroke();
 
-  // Subtle lower lip highlight
-  ctx.fillStyle = 'rgba(220, 148, 128, 0.42)';
+  ctx.fillStyle = 'rgba(218, 138, 118, 0.48)';
   ctx.beginPath();
-  ctx.ellipse(256, 335, 10, 3.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, 357, 9.5, 5.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   return finalizeTexture(canvas, 1, 1, true, anisotropy, true);
@@ -1020,15 +1043,15 @@ function createCanopyTexture(anisotropy: number): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
   const rand = seededRand(642);
 
-  ctx.fillStyle = '#36682c';
+  ctx.fillStyle = '#3f7630';
   ctx.fillRect(0, 0, 512, 512);
 
-  const leafColors = ['#264c22', '#34662b', '#478436', '#66a442', '#8cc24e', '#b4d862'];
-  for (let i = 0; i < 680; i++) {
+  const leafColors = ['#2d5d26', '#3d7830', '#54963b', '#76b446', '#9cd258', '#c6e670'];
+  for (let i = 0; i < 760; i++) {
     const x = rand() * 512;
     const y = rand() * 512;
-    const rx = 12 + rand() * 20;
-    const ry = 7 + rand() * 11;
+    const rx = 11 + rand() * 19;
+    const ry = 6 + rand() * 10;
     const rot = rand() * Math.PI;
     const col = leafColors[Math.min(leafColors.length - 1, Math.floor(rand() * leafColors.length))];
 
@@ -1051,33 +1074,51 @@ function createCanopyTexture(anisotropy: number): THREE.CanvasTexture {
   return finalizeTexture(canvas, 2, 2, true, anisotropy);
 }
 
-/** Woven weathered charcoal-umber wool cloak texture for Nadia */
+/** Soft woven weathered charcoal-umber wool cloak texture for Nadia (natural organic drape, zero harsh stripes!) */
 function createNadiaCloakTexture(anisotropy: number): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const rand = seededRand(733);
 
   const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, '#464142');
-  g.addColorStop(0.6, '#383436');
-  g.addColorStop(1, '#2a2628');
+  g.addColorStop(0, '#4f4848');
+  g.addColorStop(0.55, '#3e3839');
+  g.addColorStop(1, '#2c2729');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Fine woven wool & drapery folds
-  for (let i = 0; i < 18; i++) {
-    const x = (i / 18) * 256;
-    const fg = ctx.createLinearGradient(x, 0, x + 18, 0);
-    fg.addColorStop(0, 'rgba(0,0,0,0)');
-    fg.addColorStop(0.5, i % 2 === 0 ? 'rgba(130,120,118,0.14)' : 'rgba(14,12,16,0.28)');
-    fg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = fg;
-    ctx.fillRect(x, 0, 18, 256);
+  // Subtle organic cloth mottling & weathered traveler sheen
+  for (let i = 0; i < 45; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const rad = 18 + rand() * 44;
+    const rg = ctx.createRadialGradient(x, y, 2, x, y, rad);
+    rg.addColorStop(0, i % 2 === 0 ? 'rgba(120, 108, 104, 0.1)' : 'rgba(18, 14, 18, 0.14)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
-  for (let i = 0; i < 900; i++) {
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,244,230,0.05)' : 'rgba(10,8,12,0.08)';
-    ctx.fillRect(rand() * 256, rand() * 256, 3, 1);
+
+  // Fine wool weave threads
+  for (let i = 0; i < 1200; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,242,226,0.045)' : 'rgba(12,10,14,0.065)';
+    ctx.fillRect(rand() * 256, rand() * 256, 4, 1);
   }
-  return finalizeTexture(canvas, 2, 2, true, anisotropy);
+
+  // Subtle stitched dark-leather hem border at bottom edge
+  ctx.fillStyle = 'rgba(26, 20, 18, 0.45)';
+  ctx.fillRect(0, 240, 256, 16);
+  ctx.strokeStyle = 'rgba(170, 142, 104, 0.32)';
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, 244);
+  ctx.lineTo(256, 244);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  return finalizeTexture(canvas, 1, 1, true, anisotropy);
 }
 
 /** Forged dark gunmetal-blue warplate with ornate gold trim for Drevon */

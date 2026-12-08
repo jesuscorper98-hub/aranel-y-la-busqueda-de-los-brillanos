@@ -116,6 +116,7 @@ function detectSoftwareWebGL(): boolean {
 export class GameEngine {
   private container: HTMLElement;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
+  private onAutoSave?: (save: SaveData) => void;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -125,6 +126,10 @@ export class GameEngine {
   private isSoftwareGl: boolean;
   private clouds3D: THREE.Group[] = [];
   private staffCastAnimTimer = 0;
+  private crouchBlend = 0;
+  private standUpTimer = 0;
+  private landTimer = 0;
+  private autoSaveAcc = 0;
   private windTimeUniform = { value: 0 };
   private firefliesMesh: THREE.InstancedMesh | null = null;
   private fireflySeeds: { x: number; y: number; z: number; phase: number; amp: number }[] = [];
@@ -251,11 +256,13 @@ export class GameEngine {
   constructor(
     container: HTMLElement,
     initialSettings: GameSettings,
-    onHudUpdate: (snapshot: HudSnapshot) => void
+    onHudUpdate: (snapshot: HudSnapshot) => void,
+    onAutoSave?: (save: SaveData) => void
   ) {
     this.container = container;
     this.settings = { ...initialSettings };
     this.onHudUpdate = onHudUpdate;
+    this.onAutoSave = onAutoSave;
     this.isSoftwareGl = detectSoftwareWebGL();
     const deviceKind = detectDeviceProfile(
       window.innerWidth,
@@ -827,10 +834,20 @@ export class GameEngine {
     // Stage iconic trio heroically inside the twilight mossy archway vista:
     this.playerPos.set(-1.55, groundHeightAt(-1.55, 3.85, 'sanctuary'), 3.85);
     this.playerYaw = 0.24;
+    this.crouchBlend = 0;
+    this.standUpTimer = 0;
+    this.landTimer = 0;
+    this.isCrouching = false;
     this.aranel.root.position.copy(this.playerPos);
     this.aranel.root.rotation.set(0, this.playerYaw, 0);
     this.aranel.bodyGroup.rotation.set(0, 0, 0);
     this.aranel.bodyGroup.position.set(0, 0, 0);
+    this.aranel.bodyGroup.scale.set(1, 1, 1);
+    this.aranel.headGroup.rotation.set(0, 0, 0);
+    this.aranel.leftLeg.rotation.set(0, 0, 0);
+    this.aranel.rightLeg.rotation.set(0, 0, 0);
+    if (this.aranel.leftKnee) this.aranel.leftKnee.rotation.set(0, 0, 0);
+    if (this.aranel.rightKnee) this.aranel.rightKnee.rotation.set(0, 0, 0);
 
     // Nadia foreground-right beside the Brillanos shrine
     this.nadiaPresent = true;
@@ -917,6 +934,7 @@ export class GameEngine {
       );
       this.emitHud();
     }
+    this.triggerAutoSave();
   }
 
   public loadFromSave(save: SaveData): void {
@@ -994,6 +1012,7 @@ export class GameEngine {
     this.camera.lookAt(this.camCurrentLook);
     this.renderer.render(this.scene, this.camera);
     this.emitHud();
+    this.triggerAutoSave();
   }
 
   private triggerPrologueTwist(): void {
@@ -1090,6 +1109,7 @@ export class GameEngine {
     }
     this.audio.setMood('alba');
     this.emitHud();
+    this.triggerAutoSave();
   }
 
   public skipActiveCinematic(): void {
@@ -1112,8 +1132,22 @@ export class GameEngine {
       this.keys.clear();
       document.exitPointerLock?.();
       document.body.dataset.state = 'paused';
+      this.triggerAutoSave();
     } else {
       document.body.dataset.state = 'playing';
+    }
+    this.emitHud();
+  }
+
+  private setCrouchingState(next: boolean): void {
+    if (this.isCrouching === next) return;
+    this.isCrouching = next;
+    if (!next) {
+      // Trigger dynamic athletic spring-up animation when rising from crouch!
+      this.standUpTimer = 0.34;
+    } else {
+      this.standUpTimer = 0;
+      this.spawnParticleBurst(this.playerPos, 4, 0xd9e8c5, 1.8, 0.42);
     }
     this.emitHud();
   }
@@ -1168,8 +1202,7 @@ export class GameEngine {
         this.jumpBufferTimer = 0.13;
         break;
       case 'crouch':
-        this.isCrouching = !this.isCrouching;
-        this.emitHud();
+        this.setCrouchingState(!this.isCrouching);
         break;
       case 'special':
         this.castWhirlwindSpecial();
@@ -1181,16 +1214,28 @@ export class GameEngine {
     }
   }
 
+  private triggerAutoSave(): void {
+    const snap = this.createSaveSnapshot();
+    if (snap) {
+      this.onAutoSave?.(snap);
+    }
+  }
+
   public createSaveSnapshot(): SaveData | null {
-    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing' && this.phase !== 'act1_complete') {
+    if (this.phase === 'title' || this.phase === 'gameover') {
       return null;
     }
-    const isAct1 = this.worldId === 'alba';
+    const isAct1 =
+      this.worldId === 'alba' ||
+      this.phase === 'act1_transition' ||
+      this.phase === 'act1_wakeup' ||
+      this.phase === 'act1_playing' ||
+      this.phase === 'act1_complete';
     return {
       version: 1,
       savedAt: new Date().toISOString(),
       phase: isAct1 ? 'act1_playing' : 'prologue_battle',
-      worldId: this.worldId,
+      worldId: isAct1 ? 'alba' : 'sanctuary',
       actNumber: isAct1 ? 1 : 0,
       actTitle: isAct1 ? 'Acto I: El Claro del Alba' : 'Prólogo: Asalto al Santuario',
       brillanos: this.brillanosCount,
@@ -1724,17 +1769,27 @@ export class GameEngine {
           3.4
         );
       }
-      // Smooth wake-up animation: pushing upright to standing ready stance
+      // Smooth articulated wake-up animation: bending knees & pushing heroically upright!
       const p = Math.min(1, (t - 1.8) / 1.8);
       const ease = 1 - Math.pow(1 - p, 3);
+      const midPush = Math.sin(ease * Math.PI);
       this.aranel.bodyGroup.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2, 0, ease);
-      this.aranel.bodyGroup.position.y = THREE.MathUtils.lerp(0.25, 0, ease);
-      this.aranel.leftArm.rotation.x = Math.sin(ease * Math.PI) * -0.9;
+      this.aranel.bodyGroup.position.y = THREE.MathUtils.lerp(0.25, 0, ease) + midPush * 0.08;
+      this.aranel.leftLeg.rotation.x = -midPush * 0.65;
+      this.aranel.rightLeg.rotation.x = -midPush * 0.35;
+      if (this.aranel.leftKnee) this.aranel.leftKnee.rotation.x = midPush * 1.15;
+      if (this.aranel.rightKnee) this.aranel.rightKnee.rotation.x = midPush * 0.85;
+      this.aranel.leftArm.rotation.x = midPush * -1.05;
+      this.aranel.rightArm.rotation.x = midPush * -0.75;
       this.camera.position.lerp(_camDesired.set(0, 3.6, 15.8), 1 - Math.exp(-2.2 * dt));
       this.camera.lookAt(0, 1.9 + ease * 0.4, -4.0);
     } else if (t < 5.3) {
       this.aranel.bodyGroup.rotation.set(0, 0, 0);
       this.aranel.bodyGroup.position.y = Math.sin(time * 2) * 0.02;
+      this.aranel.leftLeg.rotation.x = 0;
+      this.aranel.rightLeg.rotation.x = 0;
+      if (this.aranel.leftKnee) this.aranel.leftKnee.rotation.x = 0;
+      if (this.aranel.rightKnee) this.aranel.rightKnee.rotation.x = 0;
       this.camera.position.lerp(_camDesired.set(0, 3.9, 16.0), 1 - Math.exp(-3.5 * dt));
       this.camera.lookAt(0, 1.8, -5.0);
     } else {
@@ -1824,19 +1879,31 @@ export class GameEngine {
       }
     }
 
+    // Periodic background auto-save every 8s during active gameplay
+    this.autoSaveAcc += dt;
+    if (this.autoSaveAcc >= 8.0) {
+      this.autoSaveAcc = 0;
+      this.triggerAutoSave();
+    }
+
     // Jump with coyote time & input buffer
     this.coyoteTimer = this.isGrounded ? 0.11 : Math.max(0, this.coyoteTimer - dt);
     this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
 
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-      this.playerVel.y = 10.6;
+      this.playerVel.y = 10.9;
       this.isGrounded = false;
-      this.isCrouching = false;
+      if (this.isCrouching) {
+        this.isCrouching = false;
+        this.emitHud();
+      }
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
-      this.playerSquash.set(0.84, 1.2, 0.84);
+      this.landTimer = 0;
+      this.standUpTimer = 0;
+      this.playerSquash.set(0.88, 1.15, 0.88);
       this.audio.playJump();
-      this.spawnParticleBurst(this.playerPos, 5, 0xe8f3d6, 2.4, 0.55);
+      this.spawnParticleBurst(this.playerPos, 8, 0xeef7d6, 2.8, 0.62);
     }
 
     // Gravity & terrain grounding
@@ -1854,9 +1921,12 @@ export class GameEngine {
 
     const groundY = groundHeightAt(this.playerPos.x, this.playerPos.z, this.worldId);
     if (this.playerPos.y <= groundY) {
-      if (!this.isGrounded && this.playerVel.y < -4) {
-        this.playerSquash.set(1.2, 0.78, 1.2);
+      if (!this.isGrounded && this.playerVel.y < -3.5) {
+        this.landTimer = 0.24;
+        this.standUpTimer = 0.28;
+        this.playerSquash.set(1.12, 0.88, 1.12);
         this.audio.playLand();
+        this.spawnParticleBurst(this.playerPos, 7, 0xdce8c2, 2.4, 0.52);
       }
       this.playerPos.y = groundY;
       this.playerVel.y = 0;
@@ -1882,15 +1952,88 @@ export class GameEngine {
       }
     }
 
-    // Animate Aranel 3D rig (gait, crouch posture, squash-stretch, 3D sword combo, 3D staff shooting!)
+    // --- Articulated 3D Hero Animation (Run, Heroic Jump, Knee-Bent Stealth Crouch & Athletic Stand-Up!) ---
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    this.playerGait += horizSpeed * dt * 1.9;
-    const walkAmp = Math.min(1, horizSpeed / 6) * (this.isGrounded ? 0.65 : 0.15);
+    this.playerGait += horizSpeed * dt * (this.isCrouching ? 1.55 : 1.95);
+    const walkAmp = Math.min(1, horizSpeed / 6) * (this.isGrounded ? (this.isCrouching ? 0.42 : 0.68) : 0);
 
-    this.aranel.leftLeg.rotation.x = Math.sin(this.playerGait) * walkAmp;
-    this.aranel.rightLeg.rotation.x = -Math.sin(this.playerGait) * walkAmp;
+    // Smoothly blend crouch posture (0 = standing, 1 = full Link-style knee-bent stealth crouch)
+    const crouchRate = 1 - Math.exp(-15 * dt);
+    this.crouchBlend = THREE.MathUtils.lerp(this.crouchBlend, this.isCrouching && this.isGrounded ? 1 : 0, crouchRate);
+    this.standUpTimer = Math.max(0, this.standUpTimer - dt);
+    this.landTimer = Math.max(0, this.landTimer - dt);
 
-    // Dynamic 3D staff aiming & spell-shooting thrust on Aranel's left arm + crystal flare!
+    const landFlex = this.landTimer > 0 ? Math.sin((this.landTimer / 0.24) * Math.PI) : 0;
+    const standImpulse = this.standUpTimer > 0 && !this.isCrouching ? Math.sin((this.standUpTimer / 0.34) * Math.PI) : 0;
+    const dampPose = 1 - Math.exp(-16 * dt);
+
+    // 1. Articulated Hips + Knees + Splay + Torso Pitch + Head Counter-Tilt
+    let targetLeftHip = Math.sin(this.playerGait) * walkAmp;
+    let targetRightHip = -Math.sin(this.playerGait) * walkAmp;
+    let targetLeftKnee = Math.max(0, -Math.sin(this.playerGait) * walkAmp) * 0.72;
+    let targetRightKnee = Math.max(0, Math.sin(this.playerGait) * walkAmp) * 0.72;
+    let targetLeftSplay = 0;
+    let targetRightSplay = 0;
+    let targetBodyPitch = horizSpeed > 1.5 ? 0.08 * Math.min(1, horizSpeed / 7) : 0;
+    let targetHeadPitch = 0;
+    let targetBodyY = Math.abs(Math.sin(this.playerGait)) * walkAmp * 0.08;
+
+    if (!this.isGrounded) {
+      // Heroic Zelda airborne jump pose!
+      const rising = this.playerVel.y > 0;
+      const airLift = THREE.MathUtils.clamp(this.playerVel.y / 11, -1, 1);
+      // Front knee tucks high proudly on ascent; trailing boot kicks back dynamically
+      targetLeftHip = rising ? -1.12 : -0.52;
+      targetLeftKnee = rising ? 1.58 : 0.82;
+      targetRightHip = rising ? 0.58 : 0.22;
+      targetRightKnee = rising ? 0.96 : 0.52;
+      targetLeftSplay = -0.14;
+      targetRightSplay = 0.14;
+      targetBodyPitch = rising ? 0.2 : -0.06;
+      targetHeadPitch = rising ? -0.18 : 0.1;
+      targetBodyY = 0.08 + airLift * 0.05;
+    } else if (this.crouchBlend > 0.02 || landFlex > 0.02) {
+      // Unmistakable low Link-style stealth crouch & springy landing knee cushion!
+      const flex = Math.max(this.crouchBlend, landFlex * 0.88);
+      const prowl = Math.sin(this.playerGait) * walkAmp * 0.6;
+      targetLeftHip = -1.16 * flex + prowl;
+      targetRightHip = -0.94 * flex - prowl;
+      targetLeftKnee = 1.66 * flex + Math.max(0, -prowl) * 0.42;
+      targetRightKnee = 1.48 * flex + Math.max(0, prowl) * 0.42;
+      targetLeftSplay = -0.18 * flex;
+      targetRightSplay = 0.18 * flex;
+      targetBodyPitch = 0.44 * flex; // bold athletic forward stealth lean
+      targetHeadPitch = -0.38 * flex; // head stays level gazing straight ahead
+      targetBodyY = -0.34 * flex + Math.abs(prowl) * 0.05;
+    } else if (standImpulse > 0.01) {
+      // Crisp athletic spring-up recovery when rising from crouch or landing!
+      targetBodyPitch = -0.11 * standImpulse;
+      targetHeadPitch = 0.08 * standImpulse;
+      targetBodyY += 0.095 * standImpulse;
+    }
+
+    this.aranel.leftLeg.rotation.x = THREE.MathUtils.lerp(this.aranel.leftLeg.rotation.x, targetLeftHip, dampPose);
+    this.aranel.rightLeg.rotation.x = THREE.MathUtils.lerp(this.aranel.rightLeg.rotation.x, targetRightHip, dampPose);
+    this.aranel.leftLeg.rotation.z = THREE.MathUtils.lerp(this.aranel.leftLeg.rotation.z, targetLeftSplay, dampPose);
+    this.aranel.rightLeg.rotation.z = THREE.MathUtils.lerp(this.aranel.rightLeg.rotation.z, targetRightSplay, dampPose);
+    if (this.aranel.leftKnee) {
+      this.aranel.leftKnee.rotation.x = THREE.MathUtils.lerp(this.aranel.leftKnee.rotation.x, targetLeftKnee, dampPose);
+    }
+    if (this.aranel.rightKnee) {
+      this.aranel.rightKnee.rotation.x = THREE.MathUtils.lerp(this.aranel.rightKnee.rotation.x, targetRightKnee, dampPose);
+    }
+    this.aranel.bodyGroup.rotation.x = THREE.MathUtils.lerp(this.aranel.bodyGroup.rotation.x, targetBodyPitch, dampPose);
+    this.aranel.headGroup.rotation.x = THREE.MathUtils.lerp(this.aranel.headGroup.rotation.x, targetHeadPitch, dampPose);
+    this.aranel.bodyGroup.position.y = THREE.MathUtils.lerp(this.aranel.bodyGroup.position.y, targetBodyY, dampPose);
+
+    // Subtle organic squash/stretch recovery (never flat pancake squash!)
+    const dampScale = 1 - Math.exp(-14 * dt);
+    const targetScaleY = 1 + standImpulse * 0.06 - this.crouchBlend * 0.05;
+    const targetScaleXZ = 1 - standImpulse * 0.025 + this.crouchBlend * 0.03;
+    this.playerSquash.lerp(_scaleVec.set(targetScaleXZ, targetScaleY, targetScaleXZ), dampScale);
+    this.aranel.bodyGroup.scale.copy(this.playerSquash);
+
+    // 2. Dynamic 3D staff aiming & spell-shooting thrust on Aranel's left arm + crystal flare!
     this.staffCastAnimTimer = Math.max(0, this.staffCastAnimTimer - dt);
     if (this.staffCastAnimTimer > 0) {
       const castProgress = this.staffCastAnimTimer / 0.36;
@@ -1902,31 +2045,23 @@ export class GameEngine {
         this.aranel.staffCrystal.scale.setScalar(1 + thrust * 0.55);
       }
     } else {
-      this.aranel.leftArm.rotation.x = THREE.MathUtils.lerp(
-        this.aranel.leftArm.rotation.x,
-        -Math.sin(this.playerGait) * walkAmp * 0.55 - 0.22,
-        1 - Math.exp(-14 * dt)
-      );
-      this.aranel.leftArm.rotation.z = THREE.MathUtils.lerp(
-        this.aranel.leftArm.rotation.z,
-        0.14,
-        1 - Math.exp(-12 * dt)
-      );
+      const targetLeftArmX = !this.isGrounded
+        ? -1.18 // raise glowing crystal staff high and proudly mid-jump!
+        : this.crouchBlend > 0.05
+        ? -0.78 * this.crouchBlend - Math.sin(this.playerGait) * walkAmp * 0.35
+        : -Math.sin(this.playerGait) * walkAmp * 0.55 - 0.22 - standImpulse * 0.28;
+      const targetLeftArmZ = !this.isGrounded
+        ? 0.52
+        : 0.22 + this.crouchBlend * 0.26 + standImpulse * 0.18;
+      this.aranel.leftArm.rotation.x = THREE.MathUtils.lerp(this.aranel.leftArm.rotation.x, targetLeftArmX, dampPose);
+      this.aranel.leftArm.rotation.z = THREE.MathUtils.lerp(this.aranel.leftArm.rotation.z, targetLeftArmZ, dampPose);
       if (this.aranel.staffCrystal) {
-        this.aranel.staffCrystal.scale.setScalar(1);
+        this.aranel.staffCrystal.scale.setScalar(1 + (!this.isGrounded ? 0.22 : 0));
         this.aranel.staffCrystal.rotation.y += dt * 1.8;
       }
     }
 
-    // Squash & crouch interpolation
-    const dampScale = 1 - Math.exp(-13 * dt);
-    this.playerSquash.lerp(_scaleVec.set(1, this.isCrouching ? 0.76 : 1, 1), dampScale);
-    this.aranel.bodyGroup.scale.copy(this.playerSquash);
-    this.aranel.bodyGroup.position.y = this.isCrouching
-      ? -0.14
-      : Math.abs(Math.sin(this.playerGait)) * walkAmp * 0.08;
-
-    // Dynamic 3D sword swing combo + torso twist + luminous slash arc visibility
+    // 3. Dynamic 3D sword swing combo + torso twist + jump/crouch weapon guard
     if (this.aranel.slashArc) {
       const mat = this.aranel.slashArc.material as THREE.MeshBasicMaterial;
       if (this.attackState === 'active') {
@@ -1941,30 +2076,27 @@ export class GameEngine {
         this.aranel.bodyGroup.rotation.y = -0.28;
         mat.opacity = 0;
       } else {
-        this.aranel.rightArm.rotation.x = THREE.MathUtils.lerp(
-          this.aranel.rightArm.rotation.x,
-          Math.sin(this.playerGait) * walkAmp * 0.5 - 0.14,
-          1 - Math.exp(-15 * dt)
-        );
-        this.aranel.rightArm.rotation.y = THREE.MathUtils.lerp(
-          this.aranel.rightArm.rotation.y,
-          0,
-          1 - Math.exp(-15 * dt)
-        );
+        const targetRightArmX = !this.isGrounded
+          ? 0.48 // balance sword heroically behind during jump
+          : this.crouchBlend > 0.05
+          ? 0.32 * this.crouchBlend + Math.sin(this.playerGait) * walkAmp * 0.3
+          : Math.sin(this.playerGait) * walkAmp * 0.5 - 0.14 - standImpulse * 0.2;
+        const targetRightArmZ = !this.isGrounded
+          ? -0.48
+          : -0.22 - this.crouchBlend * 0.18 - standImpulse * 0.15;
+        this.aranel.rightArm.rotation.x = THREE.MathUtils.lerp(this.aranel.rightArm.rotation.x, targetRightArmX, dampPose);
+        this.aranel.rightArm.rotation.z = THREE.MathUtils.lerp(this.aranel.rightArm.rotation.z, targetRightArmZ, dampPose);
+        this.aranel.rightArm.rotation.y = THREE.MathUtils.lerp(this.aranel.rightArm.rotation.y, 0, dampPose);
         if (this.staffCastAnimTimer <= 0) {
-          this.aranel.bodyGroup.rotation.y = THREE.MathUtils.lerp(
-            this.aranel.bodyGroup.rotation.y,
-            0,
-            1 - Math.exp(-14 * dt)
-          );
+          this.aranel.bodyGroup.rotation.y = THREE.MathUtils.lerp(this.aranel.bodyGroup.rotation.y, 0, dampPose);
         }
         mat.opacity = Math.max(0, mat.opacity - dt * 8);
       }
     }
 
-    // Subtle idle staff bob
+    // Subtle idle staff bob & crouch/jump tilt
     if (this.aranel.staffPivot) {
-      this.aranel.staffPivot.rotation.z = Math.sin(time * 2.5) * 0.04;
+      this.aranel.staffPivot.rotation.z = -0.18 + Math.sin(time * 2.5) * 0.04;
     }
 
     this.aranel.root.position.copy(this.playerPos);
@@ -2372,6 +2504,7 @@ export class GameEngine {
           this.audio.playBrillanoCollect();
           this.spawnParticleBurst(b.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 0x62f2ff, 4.6, 0.85);
           this.emitHud();
+          this.triggerAutoSave();
         }
       }
     }
@@ -2462,8 +2595,7 @@ export class GameEngine {
       e.preventDefault();
       this.jumpBufferTimer = 0.13;
     } else if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
-      this.isCrouching = !this.isCrouching;
-      this.emitHud();
+      this.setCrouchingState(!this.isCrouching);
     } else if (e.code === 'KeyJ') {
       this.startSwordAttack();
     } else if (e.code === 'KeyK') {

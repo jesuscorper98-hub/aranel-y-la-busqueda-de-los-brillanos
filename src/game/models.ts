@@ -9,6 +9,8 @@ export interface HumanoidRig {
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee?: THREE.Group;
+  rightKnee?: THREE.Group;
   swordPivot: THREE.Group;
   staffPivot?: THREE.Group;
   capePivot?: THREE.Group;
@@ -181,28 +183,36 @@ export function createContactShadow(radius: number, textures: ProceduralTextures
   return mesh;
 }
 
-/** Helper to sculpt a smooth tapered cuffed adventurer boot + leg */
+/** Helper to sculpt a smooth tapered cuffed adventurer boot + articulated thigh & knee joint */
 function buildArticulatedLeg(
   textures: ProceduralTextures,
   pantsColor: number,
   bootColor: number,
   cuffColor: number,
   bootHeight = 0.34
-): THREE.Group {
-  const leg = new THREE.Group();
+): { hip: THREE.Group; knee: THREE.Group } {
+  const hip = new THREE.Group();
 
   const pantsMat = makeToonMat(textures, { color: pantsColor });
   const bootMat = makeToonMat(textures, { color: bootColor });
   const cuffMat = makeToonMat(textures, { color: cuffColor });
   const soleMat = makeToonMat(textures, { color: 0x261812 });
 
-  // Upper thigh & knee
-  const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.3, 8, 16), pantsMat);
-  thigh.position.y = -0.2;
+  // Upper thigh from hip (y=0) to knee (y=-0.36)
+  const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.24, 8, 16), pantsMat);
+  thigh.position.y = -0.18;
   thigh.castShadow = true;
-  leg.add(thigh);
+  hip.add(thigh);
 
-  // Sculpted cuffed leather boot shaft
+  // Articulated knee pivot for natural jumping tuck, crouch bend, and springy stand-up!
+  const knee = new THREE.Group();
+  knee.position.set(0, -0.35, 0);
+  hip.add(knee);
+
+  const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.084, 12, 10), pantsMat);
+  knee.add(kneeJoint);
+
+  // Sculpted cuffed leather boot shaft below knee
   const bootProfile = [
     new THREE.Vector2(0.068, 0),
     new THREE.Vector2(0.076, bootHeight * 0.45),
@@ -210,36 +220,36 @@ function buildArticulatedLeg(
     new THREE.Vector2(0.104, bootHeight),
   ];
   const bootShaft = new THREE.Mesh(new THREE.LatheGeometry(bootProfile, 18), bootMat);
-  bootShaft.position.y = -0.68;
+  bootShaft.position.y = -0.33;
   bootShaft.castShadow = true;
-  leg.add(bootShaft);
+  knee.add(bootShaft);
 
   // Folded leather boot cuff
   const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.094, 0.025, 10, 18), cuffMat);
   cuff.rotation.x = Math.PI / 2;
-  cuff.position.y = -0.68 + bootHeight;
-  leg.add(cuff);
+  cuff.position.y = -0.33 + bootHeight;
+  knee.add(cuff);
 
   // Rounded adventurer boot toe & sole
   const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.14, 8, 14), bootMat);
   foot.rotation.x = Math.PI / 2;
-  foot.position.set(0, -0.68, 0.065);
+  foot.position.set(0, -0.33, 0.065);
   foot.castShadow = true;
-  leg.add(foot);
+  knee.add(foot);
 
   const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.145, 6, 12), soleMat);
   sole.rotation.x = Math.PI / 2;
   sole.scale.set(1, 0.35, 1);
-  sole.position.set(0, -0.73, 0.065);
-  leg.add(sole);
+  sole.position.set(0, -0.38, 0.065);
+  knee.add(sole);
 
-  return leg;
+  return { hip, knee };
 }
 
 /**
  * ARANEL THE ELF — True Articulated Cel-Shaded 3D Hero (Zelda Breath of the Wild style)
  * Faithful to user reference: crimson winter fur-trimmed coat, red Santa-elf hat with embroidered 'A'
- * & white pom-pom, golden layered bangs, expressive emerald eyes, pointed elf ears, twisted wooden
+ * & white pom-pom, golden layered bangs, expressive emerald eyes, pointed elf ears, warm carved wooden
  * staff with glowing orange-cyan crystal, and gold-hilted elf sword!
  */
 export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
@@ -250,20 +260,26 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
   root.add(bodyGroup);
 
   const coatMat = makeToonMat(textures, { color: 0xffffff, map: textures.aranelCoatMap });
-  const hatMat = makeToonMat(textures, { color: 0xb81d28 });
-  const furMat = makeToonMat(textures, { color: 0xf7f2e8, map: textures.furTrimMap });
+  const hatMat = makeToonMat(textures, { color: 0xc4202b });
+  const furMat = makeToonMat(textures, { color: 0xf9f4ea, map: textures.furTrimMap });
   const skinMat = makeToonMat(textures, { color: 0xebb992 });
   const faceMat = makeToonMat(textures, { color: 0xffffff, map: textures.aranelFaceMap });
-  const hairMat = makeToonMat(textures, { color: 0xcba142 });
-  const leatherMat = makeToonMat(textures, { color: 0x623b22 });
-  const beltMat = makeToonMat(textures, { color: 0x4b2c1a });
+  const hairMat = makeToonMat(textures, { color: 0xd5ab48 });
+  const leatherMat = makeToonMat(textures, { color: 0x6d4226 });
+  const beltMat = makeToonMat(textures, { color: 0x51301c });
   const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xe6be5c,
-    roughness: 0.26,
-    metalness: 0.82,
+    color: 0xf0c862,
+    roughness: 0.24,
+    metalness: 0.84,
   });
-  const greenShirtMat = makeToonMat(textures, { color: 0x2d6432 });
-  const woodMat = makeToonMat(textures, { color: 0x6d472c, map: textures.barkMap });
+  const greenShirtMat = makeToonMat(textures, { color: 0x2f6c36 });
+  // Warm chestnut-gold carved wood so Aranel's twisted staff gleams cleanly in 3D instead of turning dark!
+  const woodMat = makeToonMat(textures, {
+    color: 0xb67b48,
+    map: textures.barkMap,
+    emissive: 0x3b2210,
+    emissiveIntensity: 0.24,
+  });
 
   const hitFlashMaterials: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [
     coatMat,
@@ -275,10 +291,14 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
     leatherMat,
   ];
 
-  // --- Articulated Legs (hip pivot at y = 0.76 so soles rest flush at y = 0) ---
-  const leftLeg = buildArticulatedLeg(textures, 0x29392a, 0x653b22, 0x7c4c2e, 0.34);
+  // --- Articulated Legs with real Knee Pivots (hip pivot at y = 0.76 so soles rest flush at y = 0) ---
+  const leftLegRig = buildArticulatedLeg(textures, 0x2a3c2c, 0x6c4024, 0x885434, 0.34);
+  const leftLeg = leftLegRig.hip;
+  const leftKnee = leftLegRig.knee;
   leftLeg.position.set(-0.145, 0.76, 0);
-  const rightLeg = buildArticulatedLeg(textures, 0x29392a, 0x653b22, 0x7c4c2e, 0.34);
+  const rightLegRig = buildArticulatedLeg(textures, 0x2a3c2c, 0x6c4024, 0x885434, 0.34);
+  const rightLeg = rightLegRig.hip;
+  const rightKnee = rightLegRig.knee;
   rightLeg.position.set(0.145, 0.76, 0);
   bodyGroup.add(leftLeg, rightLeg);
 
@@ -351,17 +371,23 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
 
   // Smooth oval painted face sphere (rotated -PI/2 so painted face center u=0.5 faces +z!)
   const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.265, 32, 24), faceMat);
-  headSphere.scale.set(0.95, 1.03, 0.96);
+  headSphere.scale.set(0.94, 1.04, 0.96);
   headSphere.position.y = 0.23;
   headSphere.rotation.y = -Math.PI / 2;
   headSphere.castShadow = true;
   headGroup.add(headSphere);
 
+  // Subtle sculpted 3D elf nose tip for natural depth in profile & 3/4 angles
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), skinMat);
+  nose.scale.set(0.85, 0.78, 1.15);
+  nose.position.set(0, 0.205, 0.252);
+  headGroup.add(nose);
+
   // Sculpted pointed elf ears sweeping cleanly outward from temples
   const earCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.09, 0.02, -0.02),
-    new THREE.Vector3(0.18, 0.075, -0.05),
+    new THREE.Vector3(0.095, 0.025, -0.02),
+    new THREE.Vector3(0.195, 0.085, -0.055),
   ]);
   const earGeo = createTaperedCurveGeometry(earCurve, 0.044, 0.008, 12, 10, 0.9);
   for (const sx of [-1, 1]) {
@@ -371,31 +397,33 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
     headGroup.add(ear);
   }
 
-  // Golden-blonde swept hair locks framing brow & back (lifted high so bright emerald eyes shine clearly!)
+  // Golden-blonde swept hair locks framing brow & back (lifted high so big emerald eyes shine clearly!)
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.274, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    new THREE.SphereGeometry(0.276, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.54),
     hairMat
   );
-  hairCap.position.set(0, 0.27, -0.025);
-  hairCap.rotation.x = -0.38;
+  hairCap.position.set(0, 0.28, -0.025);
+  hairCap.rotation.x = -0.4;
   headGroup.add(hairCap);
 
   // Layered sculpted golden bangs along temples & upper brow (clear of eyes)
   const bangSpecs: Array<[number, number, number, number, number]> = [
-    [-0.17, 0.37, 0.17, 0.34, 0.42],
-    [-0.07, 0.40, 0.20, 0.16, 0.18],
-    [0.07, 0.40, 0.20, -0.16, -0.18],
-    [0.17, 0.37, 0.17, -0.34, -0.42],
-    [-0.23, 0.25, 0.04, 0.14, 0.48],
-    [0.23, 0.25, 0.04, -0.14, -0.48],
+    [-0.18, 0.37, 0.16, 0.38, 0.46],
+    [-0.08, 0.41, 0.19, 0.18, 0.16],
+    [0.08, 0.41, 0.19, -0.18, -0.16],
+    [0.18, 0.37, 0.16, -0.38, -0.46],
+    [-0.23, 0.27, 0.05, 0.16, 0.52],
+    [0.23, 0.27, 0.05, -0.16, -0.52],
+    [-0.19, 0.18, -0.12, 0.2, 0.85],
+    [0.19, 0.18, -0.12, -0.2, -0.85],
   ];
   for (const [bx, by, bz, rz, ry] of bangSpecs) {
     const lockCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.04, 0),
-      new THREE.Vector3(0, -0.025, 0.022),
-      new THREE.Vector3(bx < 0 ? -0.035 : 0.035, -0.085, 0.01),
+      new THREE.Vector3(0, -0.02, 0.022),
+      new THREE.Vector3(bx < 0 ? -0.04 : 0.04, -0.085, 0.008),
     ]);
-    const lock = new THREE.Mesh(createTaperedCurveGeometry(lockCurve, 0.042, 0.012, 8, 8), hairMat);
+    const lock = new THREE.Mesh(createTaperedCurveGeometry(lockCurve, 0.044, 0.012, 8, 8), hairMat);
     lock.position.set(bx, by, bz);
     lock.rotation.set(0, ry, rz);
     headGroup.add(lock);
@@ -613,6 +641,8 @@ export function createAranelRig(textures: ProceduralTextures): HumanoidRig {
     rightArm,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
     swordPivot,
     staffPivot,
     staffCrystal,
@@ -667,10 +697,14 @@ export function createNadiaRig(textures: ProceduralTextures): HumanoidRig {
     faceMat,
   ];
 
-  // Articulated legs + tall cuffed brown leather riding boots
-  const leftLeg = buildArticulatedLeg(textures, 0x353330, 0x6d4329, 0x825335, 0.39);
+  // Articulated legs + tall cuffed brown leather riding boots with real knee pivots
+  const leftLegRig = buildArticulatedLeg(textures, 0x353330, 0x74472b, 0x8e5b3a, 0.39);
+  const leftLeg = leftLegRig.hip;
+  const leftKnee = leftLegRig.knee;
   leftLeg.position.set(-0.135, 0.78, 0);
-  const rightLeg = buildArticulatedLeg(textures, 0x353330, 0x6d4329, 0x825335, 0.39);
+  const rightLegRig = buildArticulatedLeg(textures, 0x353330, 0x74472b, 0x8e5b3a, 0.39);
+  const rightLeg = rightLegRig.hip;
+  const rightKnee = rightLegRig.knee;
   rightLeg.position.set(0.135, 0.78, 0);
   bodyGroup.add(leftLeg, rightLeg);
 
@@ -712,87 +746,122 @@ export function createNadiaRig(textures: ProceduralTextures): HumanoidRig {
   hipPouch.position.set(-0.15, 0.96, 0.165);
   bodyGroup.add(hipPouch);
 
-  // Hooded cloak cowl draped around shoulders + circular bronze clasp
-  const cowl = new THREE.Mesh(new THREE.TorusGeometry(0.225, 0.082, 12, 24), cloakMat);
-  cowl.rotation.x = Math.PI / 2 + 0.15;
-  cowl.scale.set(1.18, 0.96, 1);
+  // Draped hooded cloak cowl gathered softly around shoulders + bronze circular clasp
+  const cowl = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.078, 12, 24), cloakMat);
+  cowl.rotation.x = Math.PI / 2 + 0.16;
+  cowl.scale.set(1.16, 0.94, 1);
   cowl.position.set(0, 1.45, -0.02);
   bodyGroup.add(cowl);
 
-  const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.022, 16), bronzeMat);
+  const hoodBack = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), cloakMat);
+  hoodBack.scale.set(1.15, 0.72, 0.9);
+  hoodBack.position.set(0, 1.44, -0.18);
+  bodyGroup.add(hoodBack);
+
+  const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.024, 16), bronzeMat);
   brooch.rotation.x = Math.PI / 2;
   brooch.position.set(0, 1.43, 0.215);
   bodyGroup.add(brooch);
 
-  // Flowing billowing 3D hooded cloak OPEN IN FRONT so Nadia's tunic, belt, boots & sword read heroically!
+  // Organic wind-swept hooded cloak OPEN IN FRONT with graceful asymmetrical curve (matching reference!)
   const capePivot = new THREE.Group();
-  capePivot.position.set(0, 1.44, -0.14);
+  capePivot.position.set(0, 1.45, -0.12);
   bodyGroup.add(capePivot);
 
-  const cloakGeo = new THREE.PlaneGeometry(1.56, 1.32, 16, 10);
+  const cloakGeo = new THREE.PlaneGeometry(1.42, 1.3, 18, 12);
   const cPos = cloakGeo.attributes.position;
   for (let i = 0; i < cPos.count; i++) {
     const x = cPos.getX(i);
     const y = cPos.getY(i);
-    const t = (0.66 - y) / 1.32; // 0 at shoulders, 1 at bottom hem
-    const spread = 0.34 + t * 0.92;
-    const sx = x * spread;
-    // Wrap gently around shoulders at top, billow dramatically backward & outward at bottom
-    const wrapZ = Math.cos((x / 0.78) * Math.PI * 0.55) * 0.16 * (1 - t * 0.5);
-    const billowZ = -t * 0.48 + Math.sin(x * 4.8) * 0.075 * t;
-    cPos.setXYZ(i, sx, y - 0.64, billowZ - wrapZ);
+    const t = (0.65 - y) / 1.3; // 0 at shoulders, 1 at bottom hem
+    const u = x / 0.71; // -1..1
+    // Gentle organic S-curve taper & graceful breeze sweep to Nadia's left (+x)
+    const spread = 0.32 + Math.pow(t, 0.85) * 0.78;
+    const breezeShift = t * t * 0.24;
+    const sx = x * spread + breezeShift;
+    // Wrap softly around back of shoulders at top, billow smoothly with gentle soft cloth waves at bottom
+    const wrapZ = Math.cos(u * Math.PI * 0.48) * 0.14 * (1 - t * 0.45);
+    const billowZ = -t * 0.34 - t * t * 0.18 + Math.sin(u * Math.PI * 2.2 + t * 1.4) * 0.065 * t;
+    // Slightly scalloped natural bottom hem
+    const hemLift = t > 0.85 ? Math.sin(u * Math.PI * 2.5) * 0.04 * ((t - 0.85) / 0.15) : 0;
+    cPos.setXYZ(i, sx, y - 0.63 + hemLift, billowZ - wrapZ);
   }
   cloakGeo.computeVertexNormals();
   const cloakMesh = new THREE.Mesh(cloakGeo, cloakMat);
   cloakMesh.castShadow = true;
   capePivot.add(cloakMesh);
 
-  // --- Sculpted Head + Expressive Eyes + Tousled Dark-Brown Layered Bob ---
+  // --- Sculpted Head + Expressive Hazel-Amber Eyes + Voluminous Windswept Dark-Brown Layered Bob ---
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.54, 0.01);
   bodyGroup.add(headGroup);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.088, 0.14, 14), skinMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.088, 0.14, 14), skinMat);
   neck.position.y = 0.02;
   headGroup.add(neck);
 
   const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.25, 32, 24), faceMat);
-  headSphere.scale.set(0.93, 1.02, 0.95);
+  headSphere.scale.set(0.92, 1.03, 0.95);
   headSphere.position.y = 0.225;
   headSphere.rotation.y = -Math.PI / 2;
   headSphere.castShadow = true;
   headGroup.add(headSphere);
 
-  // Sculpted tousled dark-brown layered hair crown & sweeping side locks (lifted so hazel-amber eyes shine clearly!)
+  // Subtle sculpted 3D nose tip for natural anime/Pixar depth
+  const nNose = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), skinMat);
+  nNose.scale.set(0.8, 0.75, 1.15);
+  nNose.position.set(0, 0.20, 0.238);
+  headGroup.add(nNose);
+
+  // Full sculpted layered dark-espresso bob volume shell (replaces thin splayed sticks!)
   const hairCrown = new THREE.Mesh(
-    new THREE.SphereGeometry(0.268, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(0.278, 26, 20, 0, Math.PI * 2, 0, Math.PI * 0.6),
     hairMat
   );
-  hairCrown.position.set(0, 0.27, -0.032);
-  hairCrown.rotation.x = -0.42;
+  hairCrown.scale.set(1.06, 1.0, 1.08);
+  hairCrown.position.set(0, 0.26, -0.045);
+  hairCrown.rotation.x = -0.45;
   headGroup.add(hairCrown);
 
-  // Flowing windswept bob hair locks framing cheeks & back (wide clear face opening)
-  for (let i = 0; i < 12; i++) {
-    const t = i / 11;
-    const ang = -Math.PI * 0.88 + t * Math.PI * 1.76;
-    if (Math.abs(ang) < 0.72) continue; // keep face & eyes 100% open!
+  // Lush sculpted back-of-head bob mass curving softly inward at the nape
+  const hairBackBob = new THREE.Mesh(new THREE.SphereGeometry(0.27, 22, 16), hairMat);
+  hairBackBob.scale.set(1.12, 0.92, 0.72);
+  hairBackBob.position.set(0, 0.15, -0.14);
+  headGroup.add(hairBackBob);
+
+  // Soft wide layered windswept ribbon-locks curling gently around cheeks & shoulders (not spiky sticks!)
+  const nadiaLockSpecs: Array<[number, number, number, number, number]> = [
+    [-0.22, 0.28, 0.06, -0.05, 0.14],
+    [-0.25, 0.24, -0.04, -0.09, 0.06],
+    [0.22, 0.28, 0.06, 0.05, 0.14],
+    [0.25, 0.24, -0.04, 0.09, 0.06],
+    [-0.18, 0.22, -0.16, -0.08, -0.04],
+    [0.18, 0.22, -0.16, 0.08, -0.04],
+  ];
+  for (const [lx, ly, lz, flareX, curveZ] of nadiaLockSpecs) {
     const lockCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.08, 0),
-      new THREE.Vector3(Math.sin(ang) * 0.07, -0.05, Math.cos(ang) * 0.01),
-      new THREE.Vector3(Math.sin(ang) * 0.15, -0.20 - (i % 2) * 0.04, Math.cos(ang) * -0.04),
+      new THREE.Vector3(0, 0.06, 0),
+      new THREE.Vector3(flareX * 0.85, -0.07, curveZ * 0.4),
+      new THREE.Vector3(flareX * 1.45, -0.22, curveZ * 0.15 - 0.03),
     ]);
-    const lock = new THREE.Mesh(createTaperedCurveGeometry(lockCurve, 0.052, 0.014, 10, 8), hairMat);
-    lock.position.set(Math.sin(ang) * 0.225, 0.27, Math.cos(ang) * 0.20 - 0.02);
+    const lock = new THREE.Mesh(createTaperedCurveGeometry(lockCurve, 0.072, 0.022, 10, 10), hairMat);
+    lock.scale.set(0.85, 1, 1.25);
+    lock.position.set(lx, ly, lz);
     headGroup.add(lock);
   }
-  // Swept side-parted fringe arched cleanly high above eyebrows
-  const fringeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.08, 0.43, 0.14),
-    new THREE.Vector3(0.08, 0.40, 0.21),
-    new THREE.Vector3(0.23, 0.30, 0.13),
+  // Swept side-parted lush fringe arching high and clear of Nadia's big hazel-amber eyes!
+  const fringeLeft = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.04, 0.44, 0.12),
+    new THREE.Vector3(-0.15, 0.41, 0.18),
+    new THREE.Vector3(-0.24, 0.28, 0.11),
   ]);
-  headGroup.add(new THREE.Mesh(createTaperedCurveGeometry(fringeCurve, 0.048, 0.016, 12, 8), hairMat));
+  headGroup.add(new THREE.Mesh(createTaperedCurveGeometry(fringeLeft, 0.058, 0.022, 10, 10), hairMat));
+  const fringeRight = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.04, 0.44, 0.13),
+    new THREE.Vector3(0.11, 0.41, 0.20),
+    new THREE.Vector3(0.24, 0.29, 0.12),
+  ]);
+  headGroup.add(new THREE.Mesh(createTaperedCurveGeometry(fringeRight, 0.064, 0.022, 12, 10), hairMat));
 
   // --- Articulated Arms + Wrapped Leather Bracers + Steel Broadsword ---
   const buildNadiaArm = (isLeft: boolean): THREE.Group => {
@@ -864,6 +933,8 @@ export function createNadiaRig(textures: ProceduralTextures): HumanoidRig {
     rightArm,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
     swordPivot,
     capePivot,
     baseEmissiveIntensity: 0,
@@ -1058,73 +1129,84 @@ export function createDrevonRig(textures: ProceduralTextures): DrevonRig {
     tailPivot.add(ridge);
   }
 
-  // --- Sculpted Fierce Horned Dragon Head (`headGroup`) ---
+  // --- Sculpted Fierce Horned Dragon Head (`headGroup`) — slightly larger & fiercer like reference! ---
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 2.42, 0.08);
+  headGroup.position.set(0, 2.40, 0.10);
+  headGroup.scale.setScalar(1.16);
   bodyGroup.add(headGroup);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.32, 16), scaleMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.27, 0.34, 16), scaleMat);
   neck.position.y = 0.02;
   headGroup.add(neck);
 
-  // Cranium + tapered reptilian dragon snout + lower jaw
+  // Cranium + tapered reptilian dragon snout + lower jaw + gleaming white dragon fangs
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 20), scaleMat);
   skull.scale.set(0.96, 0.94, 1.15);
   skull.position.set(0, 0.34, 0.06);
   skull.castShadow = true;
   headGroup.add(skull);
 
-  const snout = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.32, 10, 18), scaleMat);
+  const snout = new THREE.Mesh(new THREE.CapsuleGeometry(0.195, 0.34, 10, 18), scaleMat);
   snout.rotation.x = Math.PI / 2 + 0.08;
   snout.scale.set(1.06, 1, 0.78);
-  snout.position.set(0, 0.28, 0.36);
+  snout.position.set(0, 0.28, 0.38);
   headGroup.add(snout);
 
-  const lowerJaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.24, 8, 14), scaleMat);
+  const lowerJaw = new THREE.Mesh(new THREE.CapsuleGeometry(0.148, 0.25, 8, 14), scaleMat);
   lowerJaw.rotation.x = Math.PI / 2;
   lowerJaw.scale.set(0.95, 1, 0.62);
-  lowerJaw.position.set(0, 0.16, 0.32);
+  lowerJaw.position.set(0, 0.155, 0.34);
   headGroup.add(lowerJaw);
 
+  const fangMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
+  for (const sx of [-1, 1]) {
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.09, 6), fangMat);
+    fang.rotation.x = Math.PI;
+    fang.position.set(sx * 0.13, 0.195, 0.44);
+    headGroup.add(fang);
+  }
+
   // Fierce glowing golden-amber dragon eyes + sculpted brow ridges
-  const eyeGlowMat = new THREE.MeshBasicMaterial({ color: 0xffbf24 });
+  const eyeGlowMat = new THREE.MeshBasicMaterial({ color: 0xffc82e });
   const pupilMat = new THREE.MeshBasicMaterial({ color: 0x160a08 });
   for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), eyeGlowMat);
-    eye.scale.set(0.85, 0.72, 0.85);
-    eye.position.set(sx * 0.21, 0.38, 0.30);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.092, 16, 12), eyeGlowMat);
+    eye.scale.set(0.88, 0.76, 0.88);
+    eye.position.set(sx * 0.21, 0.38, 0.31);
     headGroup.add(eye);
 
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), pupilMat);
-    pupil.scale.set(0.45, 1.0, 0.65);
-    pupil.position.set(sx * 0.225, 0.38, 0.36);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 10), pupilMat);
+    pupil.scale.set(0.42, 1.0, 0.65);
+    pupil.position.set(sx * 0.228, 0.38, 0.375);
     headGroup.add(pupil);
 
-    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.18, 6, 10), scaleMat);
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.2, 6, 10), scaleMat);
     brow.rotation.set(0.25, sx * 0.35, sx * -0.45);
-    brow.position.set(sx * 0.21, 0.46, 0.29);
+    brow.position.set(sx * 0.21, 0.47, 0.30);
     headGroup.add(brow);
 
     // Curved dark obsidian dragon horns sweeping proudly upward & back
     const hornCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(sx * 0.17, 0.56, 0.04),
-      new THREE.Vector3(sx * 0.32, 0.82, -0.16),
-      new THREE.Vector3(sx * 0.42, 1.02, -0.42),
+      new THREE.Vector3(sx * 0.33, 0.85, -0.16),
+      new THREE.Vector3(sx * 0.44, 1.06, -0.42),
     ]);
-    headGroup.add(new THREE.Mesh(createTaperedCurveGeometry(hornCurve, 0.092, 0.015, 16, 10), hornMat));
+    headGroup.add(new THREE.Mesh(createTaperedCurveGeometry(hornCurve, 0.095, 0.015, 16, 10), hornMat));
 
-    // Swept crimson cheek & ear frills
-    const frill = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36, 8), crestMat);
-    frill.rotation.set(-0.95, 0, sx * -0.55);
-    frill.position.set(sx * 0.34, 0.36, -0.14);
-    headGroup.add(frill);
+    // Swept crimson cheek & ear frills (2 layered spikes per side)
+    for (let f = 0; f < 2; f++) {
+      const frill = new THREE.Mesh(new THREE.ConeGeometry(0.072 - f * 0.012, 0.38 - f * 0.06, 8), crestMat);
+      frill.rotation.set(-0.95 - f * 0.2, 0, sx * (-0.52 - f * 0.18));
+      frill.position.set(sx * 0.34, 0.38 - f * 0.12, -0.12 - f * 0.05);
+      headGroup.add(frill);
+    }
   }
 
   // Swept fiery crimson crown crest spikes along top of Drevon's head
-  for (let c = 0; c < 4; c++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.078 - c * 0.008, 0.34 - c * 0.03, 8), crestMat);
-    spike.position.set(0, 0.64 - c * 0.06, 0.04 - c * 0.14);
-    spike.rotation.x = -0.68 - c * 0.14;
+  for (let c = 0; c < 5; c++) {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.082 - c * 0.008, 0.38 - c * 0.03, 8), crestMat);
+    spike.position.set(0, 0.66 - c * 0.065, 0.05 - c * 0.13);
+    spike.rotation.x = -0.65 - c * 0.14;
     headGroup.add(spike);
   }
 
@@ -1320,54 +1402,115 @@ export function createGoblinRig(
   const eyeMat = new THREE.MeshBasicMaterial({ color: variant === 'ranged' ? 0xd87eff : 0xffd23a });
   const hitFlashMaterials: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = [skinMat, tunicMat];
 
-  // Articulated legs
-  const leftLeg = buildArticulatedLeg(textures, skinHex, 0x483122, 0x5c402c, 0.22);
-  leftLeg.scale.setScalar(0.75);
-  leftLeg.position.set(-0.14, 0.56, 0);
-  const rightLeg = buildArticulatedLeg(textures, skinHex, 0x483122, 0x5c402c, 0.22);
-  rightLeg.scale.setScalar(0.75);
-  rightLeg.position.set(0.14, 0.56, 0);
+  // Articulated hunched goblin legs
+  const leftLegRig = buildArticulatedLeg(textures, skinHex, 0x483122, 0x62442e, 0.24);
+  const leftLeg = leftLegRig.hip;
+  leftLeg.scale.setScalar(0.82);
+  leftLeg.position.set(-0.16, 0.60, 0);
+  const rightLegRig = buildArticulatedLeg(textures, skinHex, 0x483122, 0x62442e, 0.24);
+  const rightLeg = rightLegRig.hip;
+  rightLeg.scale.setScalar(0.82);
+  rightLeg.position.set(0.16, 0.60, 0);
   bodyGroup.add(leftLeg, rightLeg);
 
-  // Sculpted hunched goblin torso + leather loincloth/tunic
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.34, 8, 16), tunicMat);
-  torso.position.y = 0.78;
-  torso.scale.set(1.08, 1, 0.92);
+  const beltMat = makeToonMat(textures, { color: 0x3b2416 });
+  const boneMat = makeToonMat(textures, { color: 0xeae0c8 });
+  const fangMat = new THREE.MeshBasicMaterial({ color: 0xfff8e8 });
+
+  // Sculpted hunched Bokoblin torso + ragged leather vest & stitched belt
+  const torsoProfile = [
+    new THREE.Vector2(0.24, 0),
+    new THREE.Vector2(0.28, 0.22),
+    new THREE.Vector2(0.25, 0.44),
+    new THREE.Vector2(0.16, 0.58),
+  ];
+  const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoProfile, 18), tunicMat);
+  torso.position.set(0, 0.52, 0);
+  torso.scale.set(1.12, 1.0, 0.94);
+  torso.rotation.x = 0.14; // predatory forward hunch!
   torso.castShadow = true;
   bodyGroup.add(torso);
 
-  // Sculpted goblin head with huge swept pointed ears & glowing fierce eyes
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), skinMat);
-  head.scale.set(1.08, 0.92, 1.0);
-  head.position.set(0, 1.18, 0.05);
+  const gBelt = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.036, 8, 18), beltMat);
+  gBelt.rotation.x = Math.PI / 2;
+  gBelt.position.set(0, 0.66, 0.02);
+  bodyGroup.add(gBelt);
+
+  // Scavenged shoulder pauldron + spiked crest (gives instant Zelda Bokoblin charm!)
+  const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), boneMat);
+  pauldron.position.set(-0.26, 1.02, 0.03);
+  pauldron.rotation.z = 0.45;
+  bodyGroup.add(pauldron);
+
+  // Expressive goblin head with snout, mischievous fang grin, huge swept ears & fierce glowing eyes
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.255, 20, 16), skinMat);
+  head.scale.set(1.12, 0.94, 1.02);
+  head.position.set(0, 1.24, 0.08);
   head.castShadow = true;
   bodyGroup.add(head);
 
-  const earCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.15, 0.05, -0.02),
-    new THREE.Vector3(0.32, 0.14, -0.08),
-  ]);
-  const earGeo = createTaperedCurveGeometry(earCurve, 0.058, 0.012, 10, 8);
-  for (const sx of [-1, 1]) {
-    const ear = new THREE.Mesh(earGeo, skinMat);
-    ear.position.set(sx * 0.2, 1.2, 0.02);
-    ear.scale.set(sx, 0.85, 0.65);
-    bodyGroup.add(ear);
+  // Protruding goblin snout + tiny white fangs + dark grin
+  const gSnout = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), skinMat);
+  gSnout.scale.set(1.25, 0.72, 1.05);
+  gSnout.position.set(0, 1.18, 0.29);
+  bodyGroup.add(gSnout);
 
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), eyeMat);
-    eye.position.set(sx * 0.095, 1.21, 0.245);
-    bodyGroup.add(eye);
+  for (const sx of [-1, 1]) {
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.075, 6), fangMat);
+    fang.position.set(sx * 0.075, 1.16, 0.35);
+    bodyGroup.add(fang);
   }
 
-  // Articulated arms + spiked wooden club / violet caster staff
+  // Swept Bokoblin horn-crest or wizard hood peak
+  const hornCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 1.44, 0.05),
+    new THREE.Vector3(0, 1.62, -0.06),
+    new THREE.Vector3(0, 1.72, -0.22),
+  ]);
+  bodyGroup.add(
+    new THREE.Mesh(
+      createTaperedCurveGeometry(hornCurve, 0.065, 0.014, 10, 8),
+      variant === 'ranged' ? tunicMat : boneMat
+    )
+  );
+
+  const earCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.16, 0.05, -0.02),
+    new THREE.Vector3(0.35, 0.14, -0.08),
+  ]);
+  const earGeo = createTaperedCurveGeometry(earCurve, 0.064, 0.012, 10, 8);
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.position.set(sx * 0.21, 1.26, 0.04);
+    ear.scale.set(sx, 0.88, 0.68);
+    bodyGroup.add(ear);
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), eyeMat);
+    eye.position.set(sx * 0.105, 1.27, 0.285);
+    bodyGroup.add(eye);
+
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), beltMat);
+    pupil.position.set(sx * 0.11, 1.27, 0.33);
+    bodyGroup.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.1, 4, 8), skinMat);
+    brow.rotation.z = sx * -0.45;
+    brow.position.set(sx * 0.105, 1.33, 0.28);
+    bodyGroup.add(brow);
+  }
+
+  // Articulated arms + spiked wooden war-club / violet rune caster staff
   const makeGoblinArm = (isLeft: boolean): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(isLeft ? -0.28 : 0.28, 0.98, 0);
-    const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.34, 6, 12), skinMat);
+    arm.position.set(isLeft ? -0.31 : 0.31, 1.02, 0.02);
+    const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.36, 6, 12), skinMat);
     limb.position.y = -0.18;
     limb.castShadow = true;
     arm.add(limb);
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.072, 0.12, 10), beltMat);
+    wrap.position.y = -0.32;
+    arm.add(wrap);
     return arm;
   };
   const leftArm = makeGoblinArm(true);
@@ -1375,25 +1518,32 @@ export function createGoblinRig(
   bodyGroup.add(leftArm, rightArm);
 
   if (variant === 'ranged') {
-    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.05, 8), woodMat);
-    staff.position.set(0, -0.22, 0.22);
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 1.15, 8), woodMat);
+    staff.position.set(0, -0.20, 0.24);
     staff.rotation.x = Math.PI * 0.35;
     rightArm.add(staff);
     const orb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.13, 0),
-      new THREE.MeshBasicMaterial({ color: 0xd474ff })
+      new THREE.OctahedronGeometry(0.15, 0),
+      new THREE.MeshBasicMaterial({ color: 0xe284ff })
     );
-    orb.position.set(0, 0.18, 0.56);
+    orb.position.set(0, 0.22, 0.62);
     rightArm.add(orb);
   } else {
     const clubCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, -0.38, 0.05),
-      new THREE.Vector3(0, -0.16, 0.34),
-      new THREE.Vector3(0, 0.04, 0.62),
+      new THREE.Vector3(0, -0.16, 0.36),
+      new THREE.Vector3(0, 0.06, 0.66),
     ]);
-    const club = new THREE.Mesh(createTaperedCurveGeometry(clubCurve, 0.034, 0.095, 10, 8), woodMat);
+    const club = new THREE.Mesh(createTaperedCurveGeometry(clubCurve, 0.036, 0.11, 10, 8), woodMat);
     club.castShadow = true;
     rightArm.add(club);
+    for (let sp = 0; sp < 3; sp++) {
+      const a = (sp / 3) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.12, 6), boneMat);
+      spike.position.set(Math.cos(a) * 0.095, 0.02, 0.58 + Math.sin(a) * 0.06);
+      spike.rotation.z = -Math.cos(a) * 1.1;
+      rightArm.add(spike);
+    }
   }
 
   const telegraphRing = new THREE.Mesh(
@@ -1869,11 +2019,13 @@ function createFairytaleCastle3D(textures: ProceduralTextures): THREE.Group {
     }
   };
 
-  addTower(0, 0, 2.7, 17.5, 7.6);
-  addTower(-5.4, 1.8, 2.0, 12.8, 5.6);
-  addTower(5.6, 1.4, 2.1, 13.6, 6.0);
-  addTower(-3.5, -3.2, 1.75, 14.5, 5.8);
-  addTower(3.7, -2.8, 1.85, 14.0, 5.6);
+  addTower(0, 0, 2.75, 19.0, 8.8);
+  addTower(-5.6, 1.8, 2.0, 13.5, 6.2);
+  addTower(5.8, 1.4, 2.15, 14.4, 6.6);
+  addTower(-3.6, -3.2, 1.8, 15.6, 6.4);
+  addTower(3.8, -2.8, 1.9, 15.0, 6.2);
+  addTower(-8.4, -0.4, 1.45, 10.6, 4.8);
+  addTower(8.5, -0.2, 1.5, 11.2, 5.0);
 
   return castle;
 }
@@ -1881,8 +2033,8 @@ function createFairytaleCastle3D(textures: ProceduralTextures): THREE.Group {
 /**
  * TRUE 3D ZELDA BREATH-OF-THE-WILD WORLD BACKDROP:
  * - Atmospheric golden-hour / morning sky dome with radiant glowing sun
- * - Crisp, sunlit true 3D sculpted snow-capped alpine mountain ranges (fog-free artistic color harmony!)
- * - True 3D Fairytale Highland Castle perched prominently on a northern cliff crest
+ * - Craggy, faceted true 3D sculpted snow-capped alpine peaks (ridged multifractal crests — zero bald cones!)
+ * - True 3D Fairytale Highland Castle framed cleanly off-center on a dramatic highland ridge
  * - Warm sunlit 3D volumetric Zelda clouds drifting across the sky
  */
 export function createBotw3dWorldBackdrop(
@@ -1891,15 +2043,15 @@ export function createBotw3dWorldBackdrop(
 ): Backdrop3DRef {
   const group = new THREE.Group();
 
-  // 1. Atmospheric Zelda Sky Dome Shader (crisp twilight indigo zenith -> luminous golden-peach sunset)
+  // 1. Atmospheric Zelda Sky Dome Shader (vibrant twilight sapphire -> warm rose-gold sunset horizon)
   const skyGeo = new THREE.SphereGeometry(180, 36, 22);
   const uniforms =
     theme === 'sanctuary'
       ? {
-          topColor: { value: new THREE.Color(0x162e58) },
-          midColor: { value: new THREE.Color(0x4b7cb5) },
-          horizonColor: { value: new THREE.Color(0xffbe74) },
-          sunDir: { value: new THREE.Vector3(-0.26, 0.16, -0.95).normalize() },
+          topColor: { value: new THREE.Color(0x183466) },
+          midColor: { value: new THREE.Color(0x5286c4) },
+          horizonColor: { value: new THREE.Color(0xffc478) },
+          sunDir: { value: new THREE.Vector3(-0.22, 0.18, -0.95).normalize() },
         }
       : {
           topColor: { value: new THREE.Color(0x1e6ec4) },
@@ -1931,59 +2083,65 @@ export function createBotw3dWorldBackdrop(
         vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
         col = mix(col, topColor, smoothstep(0.24, 0.68, h));
         float sunAmt = max(dot(normalize(vDir), sunDir), 0.0);
-        col += vec3(1.0, 0.86, 0.56) * pow(sunAmt, 12.0) * 0.52;
-        col += vec3(1.0, 0.97, 0.84) * smoothstep(0.996, 0.9994, sunAmt) * 0.85;
+        col += vec3(1.0, 0.86, 0.56) * pow(sunAmt, 10.0) * 0.56;
+        col += vec3(1.0, 0.97, 0.84) * smoothstep(0.996, 0.9994, sunAmt) * 0.88;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   group.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // 2. True 3D Sculpted Concentric Zelda Alpine Mountain Range (fog-free so snow peaks & ridges stay razor crisp!)
-  const ringSegs = 112;
-  const radSegs = 16;
-  const innerR = 48;
-  const outerR = 142;
+  // 2. True 3D Sculpted Craggy Zelda Alpine Mountain Range (sharp ridged peaks, glacial faces & snow crests!)
+  const ringSegs = 128;
+  const radSegs = 18;
+  const innerR = 46;
+  const outerR = 148;
   const mPositions: number[] = [];
   const mColors: number[] = [];
   const mIndices: number[] = [];
 
-  const foothillCol = new THREE.Color(theme === 'sanctuary' ? 0x427342 : 0x629642);
-  const forestCol = new THREE.Color(theme === 'sanctuary' ? 0x355a5e : 0x457858);
-  const alpineRockCol = new THREE.Color(theme === 'sanctuary' ? 0x5c6d92 : 0x6c82a4);
+  const foothillCol = new THREE.Color(theme === 'sanctuary' ? 0x3b6c3e : 0x5c9440);
+  const forestCol = new THREE.Color(theme === 'sanctuary' ? 0x2f535a : 0x3f7056);
+  const alpineRockCol = new THREE.Color(theme === 'sanctuary' ? 0x4f6188 : 0x627a9e);
   const sunlitRockCol = new THREE.Color(theme === 'sanctuary' ? 0xd99b6a : 0xd2b898);
-  const snowCol = new THREE.Color(theme === 'sanctuary' ? 0xfff5e4 : 0xffffff);
+  const snowCol = new THREE.Color(theme === 'sanctuary' ? 0xfff6e6 : 0xffffff);
   const tmpCol = new THREE.Color();
 
   for (let r = 0; r <= radSegs; r++) {
     const rt = r / radSegs;
     const radius = THREE.MathUtils.lerp(innerR, outerR, rt);
-    const ridgeProfile = Math.sin(rt * Math.PI);
+    // Sharper mountain silhouette ridge spine peaking at rt ~ 0.55
+    const ridgeSpine = Math.pow(Math.max(0, 1 - Math.abs(rt - 0.54) * 2.05), 1.25);
 
     for (let s = 0; s <= ringSegs; s++) {
       const ang = (s / ringSegs) * Math.PI * 2;
       const x = Math.cos(ang) * radius;
       const z = Math.sin(ang) * radius;
 
-      // Sculpted majestic peaks on right/far-north while keeping a scenic saddle behind the castle!
-      const heroPeakRight = Math.exp(-Math.pow(ang + 1.08, 2) * 5.2) * 26.0;
-      const heroPeakFarLeft = Math.exp(-Math.pow(ang + 2.25, 2) * 4.5) * 19.0;
-      const hWave =
-        Math.abs(Math.sin(ang * 4.0 + 0.5)) * 12.0 +
-        Math.abs(Math.cos(ang * 7.0 - 0.8)) * 7.5 +
-        Math.sin(ang * 11.0 + rt * 5.0) * 3.0;
+      // Ridged multifractal alpine crags (sharp triangular peaks & jagged glacial arêtes!)
+      const r1 = 1 - Math.abs(Math.sin(ang * 5.0 + 0.65));
+      const r2 = 1 - Math.abs(Math.sin(ang * 11.0 - 1.1 + rt * 2.6));
+      const r3 = 1 - Math.abs(Math.cos(ang * 19.0 + rt * 5.2));
+      const cragNoise = Math.pow(r1, 1.7) * 18.0 + Math.pow(r2, 2.0) * 9.5 + Math.pow(r3, 2.2) * 4.2;
 
-      const y = -1.8 + Math.pow(ridgeProfile, 0.8) * (6.2 + hWave + heroPeakRight + heroPeakFarLeft);
+      // Majestic twin alpine summits framing the right horizon + secondary ridge on left
+      const heroPeakRightA = Math.exp(-Math.pow(ang + 1.16, 2) * 14.0) * 27.0;
+      const heroPeakRightB = Math.exp(-Math.pow(ang + 0.88, 2) * 16.0) * 19.0;
+      const heroPeakFarLeft = Math.exp(-Math.pow(ang + 2.38, 2) * 9.0) * 22.0;
+
+      const y = -2.2 + ridgeSpine * (6.5 + cragNoise + heroPeakRightA + heroPeakRightB + heroPeakFarLeft);
       mPositions.push(x, y, z);
 
-      if (y < 7.2) {
-        tmpCol.copy(foothillCol).lerp(forestCol, Math.max(0, y / 7.2));
-      } else if (y < 15.5) {
-        const rockMix = (y - 7.2) / 8.3;
-        const sunFacing = Math.max(0, Math.cos(ang + 0.9));
-        tmpCol.copy(forestCol).lerp(sunFacing > 0.35 ? sunlitRockCol : alpineRockCol, rockMix);
-      } else if (y < 21.5) {
-        const snowMix = (y - 15.5) / 6.0;
+      // Sharp altitude & ridgeline snow/rock blending
+      const snowLine = 17.5 + Math.sin(ang * 13.0) * 2.2;
+      if (y < 6.8) {
+        tmpCol.copy(foothillCol).lerp(forestCol, Math.max(0, y / 6.8));
+      } else if (y < snowLine - 2.0) {
+        const rockMix = (y - 6.8) / (snowLine - 8.8);
+        const sunFacing = Math.max(0, Math.sin(ang * 11.0 + 0.4));
+        tmpCol.copy(forestCol).lerp(sunFacing > 0.45 ? sunlitRockCol : alpineRockCol, rockMix);
+      } else if (y < snowLine + 4.0) {
+        const snowMix = (y - (snowLine - 2.0)) / 6.0;
         tmpCol.copy(alpineRockCol).lerp(snowCol, snowMix * snowMix);
       } else {
         tmpCol.copy(snowCol);
@@ -2012,49 +2170,49 @@ export function createBotw3dWorldBackdrop(
   const mountainMat = new THREE.MeshToonMaterial({
     vertexColors: true,
     gradientMap: textures.toonGradientMap,
-    emissive: new THREE.Color(theme === 'sanctuary' ? 0x1d2538 : 0x263848),
-    emissiveIntensity: 0.25,
+    emissive: new THREE.Color(theme === 'sanctuary' ? 0x1e2840 : 0x263848),
+    emissiveIntensity: 0.22,
     side: THREE.DoubleSide,
     fog: false,
   });
   const mountainMesh = new THREE.Mesh(mountainGeo, mountainMat);
   group.add(mountainMesh);
 
-  // 3. True 3D Fairytale Highland Castle perched heroically on the northern cliff ridge (clearly visible!)
+  // 3. True 3D Fairytale Highland Castle framed cleanly to the left of the sky title (no overlap!)
   const castle = createFairytaleCastle3D(textures);
   if (theme === 'sanctuary') {
-    castle.position.set(-22, 13.5, -62);
-    castle.rotation.y = 0.34;
-    castle.scale.setScalar(0.95);
+    castle.position.set(-34, 11.5, -70);
+    castle.rotation.y = 0.42;
+    castle.scale.setScalar(0.88);
   } else {
-    castle.position.set(24, 14.5, -66);
-    castle.rotation.y = -0.38;
-    castle.scale.setScalar(0.95);
+    castle.position.set(28, 13.5, -70);
+    castle.rotation.y = -0.42;
+    castle.scale.setScalar(0.92);
   }
   group.add(castle);
 
-  // 4. Warm Luminous 3D Volumetric Stylized Drifting Zelda Clouds (positioned gracefully around the sunset horizon)
+  // 4. Warm Luminous 3D Volumetric Stylized Drifting Zelda Clouds (soft painted sunset clusters)
   const clouds: THREE.Group[] = [];
   const cloudMat = new THREE.MeshToonMaterial({
     color: theme === 'sanctuary' ? 0xfff2dc : 0xffffff,
     emissive: new THREE.Color(theme === 'sanctuary' ? 0xffb87a : 0xaad6ff),
-    emissiveIntensity: 0.52,
+    emissiveIntensity: 0.54,
     gradientMap: textures.toonGradientMap,
     fog: false,
   });
 
-  for (let c = 0; c < 12; c++) {
+  for (let c = 0; c < 14; c++) {
     const cloud = new THREE.Group();
-    const ang = (c / 12) * Math.PI * 2 + 0.55;
-    const dist = 84 + (c % 3) * 18;
-    cloud.position.set(Math.cos(ang) * dist, 24 + (c % 3) * 4.2, Math.sin(ang) * dist);
+    const ang = (c / 14) * Math.PI * 2 + 0.45;
+    const dist = 86 + (c % 3) * 18;
+    cloud.position.set(Math.cos(ang) * dist, 23 + (c % 3) * 4.5, Math.sin(ang) * dist);
     cloud.rotation.y = -ang;
 
-    const puffs = 4 + (c % 2);
+    const puffs = 5 + (c % 2);
     for (let p = 0; p < puffs; p++) {
-      const r = 3.0 + (p === 1 || p === 2 ? 1.8 : 0.4);
-      const puff = new THREE.Mesh(createOrganicPuffGeometry(r, c * 13 + p, 0.45), cloudMat);
-      puff.position.set((p - (puffs - 1) * 0.5) * 3.8, (p % 2) * 0.65, (p % 3 - 1) * 0.9);
+      const r = 2.8 + (p === 1 || p === 2 ? 2.0 : 0.4);
+      const puff = new THREE.Mesh(createOrganicPuffGeometry(r, c * 13 + p, 0.42), cloudMat);
+      puff.position.set((p - (puffs - 1) * 0.5) * 3.5, (p % 2) * 0.65, (p % 3 - 1) * 0.85);
       cloud.add(puff);
     }
     group.add(cloud);

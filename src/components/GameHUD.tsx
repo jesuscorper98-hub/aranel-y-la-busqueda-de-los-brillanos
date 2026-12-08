@@ -54,7 +54,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* Main Non-Blocking HUD Layer */}
-      <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+      <div className="fixed inset-0 z-25 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
         {/* Top Row: Vitality + Brillanos (Left), Objective + Boss Bar (Center), Utility Icons (Right) */}
         <div className="flex items-start justify-between gap-3">
           {/* Top-Left Cluster: Aranel Vitality Sockets & Brillanos Count */}
@@ -183,12 +183,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
-          {/* Top-Right Utility Buttons */}
-          <div className="flex items-center gap-2 pointer-events-auto">
+          {/* Top-Right Utility Buttons (above floating touch-zone catcher so taps never spawn joysticks) */}
+          <div
+            data-touch-button="true"
+            className="relative z-30 flex items-center gap-2 pointer-events-auto"
+          >
             {hud.canSkipCinematic && (
               <button
                 type="button"
+                data-touch-button="true"
                 tabIndex={-1}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onSkipCinematic();
@@ -202,8 +207,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             <button
               type="button"
+              data-touch-button="true"
               tabIndex={-1}
               aria-label={settings.musicEnabled ? 'Silenciar música' : 'Activar música'}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleMusic();
@@ -220,8 +227,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {isPlaying && (
               <button
                 type="button"
+                data-touch-button="true"
                 tabIndex={-1}
                 aria-label="Abrir menú OPTIONS y pausa"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onTogglePause();
@@ -240,8 +249,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {hud.subtitle && (
             <div
               data-testid="cinematic-subtitle"
-              className={`rounded-lg px-3.5 py-2 text-center border border-[#e7c572]/35 ${
-                showTouchControls ? 'max-w-[44%] mb-1' : 'max-w-xl'
+              className={`rounded-lg px-3 py-1.5 text-center border border-[#e7c572]/35 ${
+                showTouchControls ? 'max-w-[38%] sm:max-w-[44%] mb-1' : 'max-w-xl'
               }`}
               style={{ backgroundColor: 'rgba(10, 12, 20, 0.86)' }}
             >
