@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { computeJoystickVector, resolveTouchJoystickZone } from '../game/rules';
-import type { ActionButtonName, DeviceKind, TouchInputState } from '../game/types';
+import type { ActionButtonName, DeviceKind, InteractPromptState, TouchInputState } from '../game/types';
 
 interface TouchControlsProps {
   visible: boolean;
   deviceKind: DeviceKind;
   isCrouching: boolean;
   isLockedOn: boolean;
+  interactPrompt?: InteractPromptState | null;
+  elixirs?: number;
   onJoystickChange: (partial: Partial<TouchInputState>) => void;
   onAction: (action: ActionButtonName) => void;
   onOpenOptions: () => void;
@@ -38,6 +40,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   deviceKind,
   isCrouching,
   isLockedOn,
+  interactPrompt = null,
+  elixirs = 0,
   onJoystickChange,
   onAction,
 }) => {
@@ -201,38 +205,74 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         className="fixed inset-0 z-25 pointer-events-none flex flex-col justify-between px-3 py-2.5 sm:p-5"
       >
         {/* Top Shoulder Triggers: ZL (Left) · ZR (Right), cleanly offset below corner HUD */}
-        <div className="flex items-center justify-between pt-20 sm:pt-20">
-          <button
-            type="button"
-            data-touch-button="true"
-            aria-label="ZL Fijar objetivo"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onAction('focus');
-            }}
-            className={`pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider border touch-none ${
-              isLockedOn
-                ? 'bg-[#b58724]/90 border-[#fff0b8] text-[#111]'
-                : 'bg-[#121726]/82 border-[#e7c572]/50 text-[#f3e6c8]'
-            }`}
-          >
-            ZL · FIJAR
-          </button>
+        <div className="flex items-start justify-between pt-20 sm:pt-20">
+          <div className="flex flex-col items-start gap-2">
+            <button
+              type="button"
+              data-touch-button="true"
+              aria-label="ZL Fijar objetivo"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onAction('focus');
+              }}
+              className={`pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider border touch-none ${
+                isLockedOn
+                  ? 'bg-[#b58724]/90 border-[#fff0b8] text-[#111]'
+                  : 'bg-[#121726]/82 border-[#e7c572]/50 text-[#f3e6c8]'
+              }`}
+            >
+              ZL · FIJAR
+            </button>
 
-          <button
-            type="button"
-            data-touch-button="true"
-            aria-label="ZR Atacar con espada"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onAction('attackSword');
-            }}
-            className="pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider bg-[#9f1c24]/92 border border-[#f5d37d] text-[#fff8e7] touch-none"
-          >
-            ZR · ESPADA
-          </button>
+            {interactPrompt && (
+              <button
+                type="button"
+                data-touch-button="true"
+                aria-label={interactPrompt.label}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onAction('interact');
+                }}
+                className="pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider bg-[#12382c]/95 border border-[#6effb2] text-[#eafff4] touch-none"
+              >
+                {interactPrompt.id === 'camp_merchant' ? 'HABLAR · BRAM' : 'EXAMINAR'}
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-col items-end gap-2">
+            <button
+              type="button"
+              data-touch-button="true"
+              aria-label="ZR Atacar con espada"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onAction('attackSword');
+              }}
+              className="pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider bg-[#9f1c24]/92 border border-[#f5d37d] text-[#fff8e7] touch-none"
+            >
+              ZR · ESPADA
+            </button>
+
+            {elixirs > 0 && (
+              <button
+                type="button"
+                data-touch-button="true"
+                aria-label="Usar Elixir de bolsillo"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onAction('useElixir');
+                }}
+                className="pointer-events-auto rounded-lg px-3 py-1 font-display text-[11px] font-bold tracking-wider bg-[#123127]/92 border border-[#6effb2]/75 text-[#88ffc3] touch-none"
+              >
+                ELIXIR x{elixirs}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Bottom Flanks: Resting Ghost Hints (non-blocking!) + PlayStation Face Diamond */}

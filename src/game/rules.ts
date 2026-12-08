@@ -1,4 +1,6 @@
 import type {
+  Act1ProgressData,
+  Act1Tramo,
   BrillanoShopItem,
   BrillanoShopItemId,
   CampaignActInfo,
@@ -16,7 +18,81 @@ export const DEFAULT_UPGRADES: PlayerUpgrades = {
   swordLevel: 1,
   staffLevel: 1,
   vitalityLevel: 1,
+  agilityLevel: 1,
 };
+
+export const MAX_ELIXIRS = 5;
+export const ACT1_TRAMO1_ENEMIES_TARGET = 3;
+export const ACT1_TRAMO1_BRILLANOS_TARGET = 4;
+export const ACT1_PUZZLE_SWITCHES_TOTAL = 3;
+
+export const DEFAULT_ACT1_PROGRESS: Act1ProgressData = {
+  tramo: 1,
+  tramo1EnemiesDefeated: 0,
+  tramo1BrillanosCollected: 0,
+  campVisited: false,
+  shopPurchasedInCamp: false,
+  puzzleSwitchesActivated: 0,
+  nadiaClueFound: false,
+  ambushDefeated: false,
+  relicCollected: false,
+};
+
+export interface Act1TramoMeta {
+  tramo: Act1Tramo;
+  timeBracket: string;
+  shortTitle: string;
+  objectiveTitle: string;
+}
+
+export const ACT1_TRAMO_META: Record<Act1Tramo, Act1TramoMeta> = {
+  1: {
+    tramo: 1,
+    timeBracket: '0:00 – 0:15',
+    shortTitle: 'Despertar y primeros pasos',
+    objectiveTitle: 'Tramo 1/4 · Despertar en el Claro del Alba',
+  },
+  2: {
+    tramo: 2,
+    timeBracket: '0:15 – 0:30',
+    shortTitle: 'Campamento y Bazar de Brillanos',
+    objectiveTitle: 'Tramo 2/4 · Campamento de Bram y Mejoras',
+  },
+  3: {
+    tramo: 3,
+    timeBracket: '0:30 – 0:45',
+    shortTitle: 'Sendero, puzle y rastro de Nadia',
+    objectiveTitle: 'Tramo 3/4 · Puzle de Cristales y Rastro de Nadia',
+  },
+  4: {
+    tramo: 4,
+    timeBracket: '0:45 – 1:00',
+    shortTitle: 'Emboscada y cierre de la Hora 1',
+    objectiveTitle: 'Tramo 4/4 · Emboscada del Arco del Norte',
+  },
+};
+
+export interface Act1PlatformSpec {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  topY: number;
+}
+
+/** Walkable elevated stone platforms across Act I Tramo 3 ruins & overlook */
+export const ACT1_PLATFORMS: Act1PlatformSpec[] = [
+  { id: 'step_1', x: 10.5, z: -3.5, width: 4.2, depth: 4.2, topY: 1.35 },
+  { id: 'step_2', x: 15.2, z: -7.6, width: 4.4, depth: 4.4, topY: 2.55 },
+  { id: 'step_3', x: 13.8, z: -14.2, width: 4.8, depth: 4.8, topY: 3.65 },
+  { id: 'west_ledge', x: -13.5, z: -13.5, width: 4.6, depth: 4.6, topY: 1.95 },
+  { id: 'clue_dais', x: 0.0, z: -19.5, width: 5.4, depth: 4.6, topY: 1.25 },
+];
+
+export const ACT1_CAMP_POS = { x: -12.0, z: 7.5 };
+export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -19.5 };
+export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -38.0 };
 
 export const DREVON_TOTAL_PHASES = 4;
 
@@ -64,29 +140,48 @@ export const BRILLANO_SHOP_CATALOG: BrillanoShopItem[] = [
   {
     id: 'potion',
     name: 'Poción del Alba',
-    description: 'Restaura +40 PS de salud al instante.',
+    description: 'Restaura +45 PS de salud al instante.',
     cost: 10,
+    category: 'consumable',
+  },
+  {
+    id: 'elixir',
+    name: 'Elixir de Bolsillo',
+    description: 'Consumible portátil (+50 PS) usable en combate con Q o el HUD (máx. 5).',
+    cost: 14,
+    category: 'consumable',
   },
   {
     id: 'sword',
     name: 'Forja de Filo Solar',
     description: 'Aumenta permanentemente el daño de espada (+35% por nivel).',
-    cost: 22,
+    cost: 20,
     maxLevel: 3,
+    category: 'upgrade',
   },
   {
     id: 'staff',
     name: 'Prisma del Báculo',
     description: 'Aumenta permanentemente el poder mágico del báculo (+35% por nivel).',
-    cost: 22,
+    cost: 20,
     maxLevel: 3,
+    category: 'upgrade',
   },
   {
     id: 'vitality',
     name: 'Amuleto de Vitalidad',
-    description: 'Añade +20 PS máximos permanentes y cura al instante.',
-    cost: 30,
+    description: 'Añade +20 PS máximos permanentes y restaura tu salud.',
+    cost: 26,
     maxLevel: 3,
+    category: 'upgrade',
+  },
+  {
+    id: 'agility',
+    name: 'Botas del Viento',
+    description: 'Aumenta +16% la velocidad de carrera y la recuperación de aguante.',
+    cost: 18,
+    maxLevel: 3,
+    category: 'upgrade',
   },
 ];
 
@@ -225,16 +320,44 @@ export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
     return clearingBlend * (undulation + 0.6) + outerRim;
   }
 
-  // Act I: El Claro del Alba — gentle terraced meadow clearing with scenic hills and cliff ring
-  const meadowBlend = smoothstep(10, 32, dist);
+  // Act I: El Claro del Alba — expanded valley hosting all 4 First-Hour zones cleanly
+  const ridge = smoothstep(54, 78, dist) * 12.5;
+  // Flatten the 4 main gameplay landmarks so camp, ruins, waking clearing & north arena sit naturally
+  const dWake = Math.hypot(x, z - 28);
+  const dCamp = Math.hypot(x - ACT1_CAMP_POS.x, z - ACT1_CAMP_POS.z);
+  const dRuins = Math.hypot(x - 10, z + 10);
+  const dNorth = Math.hypot(x, z + 35);
+  const dCenter = Math.hypot(x, z);
+  const flatFactor =
+    smoothstep(7, 14, dWake) *
+    smoothstep(6.5, 13, dCamp) *
+    smoothstep(8, 16, dRuins) *
+    smoothstep(8, 15, dNorth) *
+    smoothstep(6, 13, dCenter);
   const hills =
-    Math.sin(x * 0.075 + 0.8) * Math.cos(z * 0.068 - 0.4) * 2.2 +
-    Math.cos((x - z) * 0.045) * 1.1;
-  const ridge = smoothstep(42, 74, dist) * 11.0;
-  // Slight raised shrine plateau to the north (-Z)
-  const northDist = Math.hypot(x, z + 22);
-  const northPlateau = (1 - smoothstep(4, 11, northDist)) * 1.2;
-  return meadowBlend * hills + ridge + northPlateau;
+    (Math.sin(x * 0.068 + 0.8) * Math.cos(z * 0.062 - 0.4) * 1.45 +
+      Math.cos((x - z) * 0.042) * 0.72) *
+    flatFactor;
+  return hills + ridge;
+}
+
+/** Resolves effective walkable surface height including elevated Act I stone platforms */
+export function surfaceHeightAt(x: number, z: number, worldId: WorldId, currentFeetY = 999): number {
+  let h = groundHeightAt(x, z, worldId);
+  if (worldId === 'alba') {
+    for (const p of ACT1_PLATFORMS) {
+      const halfW = p.width * 0.5 + 0.25;
+      const halfD = p.depth * 0.5 + 0.25;
+      if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
+        const platSurfaceY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
+        // Land cleanly on platform if stepping onto it or jumping from above
+        if (currentFeetY >= platSurfaceY - 0.65 && platSurfaceY > h) {
+          h = platSurfaceY;
+        }
+      }
+    }
+  }
+  return h;
 }
 
 export function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -242,11 +365,21 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function computeMovementSpeed(baseSpeed: number, isCrouching: boolean, isLockedOn: boolean): number {
-  let speed = baseSpeed;
+export function computeMovementSpeed(
+  baseSpeed: number,
+  isCrouching: boolean,
+  isLockedOn: boolean,
+  agilityLevel = 1
+): number {
+  const agilityMult = 1 + (Math.max(1, agilityLevel) - 1) * 0.16;
+  let speed = baseSpeed * agilityMult;
   if (isCrouching) speed *= 0.56;
   if (isLockedOn) speed *= 0.85;
   return speed;
+}
+
+export function computeStaminaRegenRate(agilityLevel = 1): number {
+  return 16 * (1 + (Math.max(1, agilityLevel) - 1) * 0.22);
 }
 
 export function getDrevonWaveSpec(phase: number): DrevonWaveSpec {
@@ -356,6 +489,7 @@ export function computeAttackDamage(
 
 export interface BrillanoPurchaseState {
   brillanos: number;
+  elixirs?: number;
   playerHp: number;
   playerMaxHp: number;
   upgrades: PlayerUpgrades;
@@ -363,7 +497,7 @@ export interface BrillanoPurchaseState {
 
 export interface BrillanoPurchaseResult {
   ok: boolean;
-  reason?: 'insufficient_funds' | 'max_level' | 'full_health' | 'unknown_item';
+  reason?: 'insufficient_funds' | 'max_level' | 'full_health' | 'max_elixirs' | 'unknown_item';
   nextState: BrillanoPurchaseState;
 }
 
@@ -377,26 +511,32 @@ export function resolveBrillanoPurchase(
     return { ok: false, reason: 'unknown_item', nextState: state };
   }
 
-  const nextUpgrades: PlayerUpgrades = { ...state.upgrades };
-  let cost = item.cost;
+  const nextUpgrades: PlayerUpgrades = {
+    swordLevel: state.upgrades.swordLevel ?? 1,
+    staffLevel: state.upgrades.staffLevel ?? 1,
+    vitalityLevel: state.upgrades.vitalityLevel ?? 1,
+    agilityLevel: state.upgrades.agilityLevel ?? 1,
+  };
+  const currentElixirs = Math.max(0, state.elixirs ?? 0);
+  const cost = getShopItemCurrentCost(itemId, nextUpgrades);
 
-  if (itemId === 'sword') {
-    if (nextUpgrades.swordLevel >= (item.maxLevel ?? 3)) {
-      return { ok: false, reason: 'max_level', nextState: state };
-    }
-    cost = item.cost + (nextUpgrades.swordLevel - 1) * 14;
-  } else if (itemId === 'staff') {
-    if (nextUpgrades.staffLevel >= (item.maxLevel ?? 3)) {
-      return { ok: false, reason: 'max_level', nextState: state };
-    }
-    cost = item.cost + (nextUpgrades.staffLevel - 1) * 14;
-  } else if (itemId === 'vitality') {
-    if (nextUpgrades.vitalityLevel >= (item.maxLevel ?? 3)) {
-      return { ok: false, reason: 'max_level', nextState: state };
-    }
-    cost = item.cost + (nextUpgrades.vitalityLevel - 1) * 16;
-  } else if (itemId === 'potion' && state.playerHp >= state.playerMaxHp) {
+  if (itemId === 'sword' && nextUpgrades.swordLevel >= (item.maxLevel ?? 3)) {
+    return { ok: false, reason: 'max_level', nextState: state };
+  }
+  if (itemId === 'staff' && nextUpgrades.staffLevel >= (item.maxLevel ?? 3)) {
+    return { ok: false, reason: 'max_level', nextState: state };
+  }
+  if (itemId === 'vitality' && nextUpgrades.vitalityLevel >= (item.maxLevel ?? 3)) {
+    return { ok: false, reason: 'max_level', nextState: state };
+  }
+  if (itemId === 'agility' && nextUpgrades.agilityLevel >= (item.maxLevel ?? 3)) {
+    return { ok: false, reason: 'max_level', nextState: state };
+  }
+  if (itemId === 'potion' && state.playerHp >= state.playerMaxHp) {
     return { ok: false, reason: 'full_health', nextState: state };
+  }
+  if (itemId === 'elixir' && currentElixirs >= MAX_ELIXIRS) {
+    return { ok: false, reason: 'max_elixirs', nextState: state };
   }
 
   if (state.brillanos < cost) {
@@ -405,9 +545,12 @@ export function resolveBrillanoPurchase(
 
   let nextHp = state.playerHp;
   let nextMaxHp = state.playerMaxHp;
+  let nextElixirs = currentElixirs;
 
   if (itemId === 'potion') {
-    nextHp = Math.min(nextMaxHp, nextHp + 40);
+    nextHp = Math.min(nextMaxHp, nextHp + 45);
+  } else if (itemId === 'elixir') {
+    nextElixirs = Math.min(MAX_ELIXIRS, currentElixirs + 1);
   } else if (itemId === 'sword') {
     nextUpgrades.swordLevel += 1;
   } else if (itemId === 'staff') {
@@ -415,13 +558,16 @@ export function resolveBrillanoPurchase(
   } else if (itemId === 'vitality') {
     nextUpgrades.vitalityLevel += 1;
     nextMaxHp += 20;
-    nextHp = Math.min(nextMaxHp, nextHp + 20);
+    nextHp = nextMaxHp;
+  } else if (itemId === 'agility') {
+    nextUpgrades.agilityLevel += 1;
   }
 
   return {
     ok: true,
     nextState: {
       brillanos: state.brillanos - cost,
+      elixirs: nextElixirs,
       playerHp: nextHp,
       playerMaxHp: nextMaxHp,
       upgrades: nextUpgrades,
@@ -432,10 +578,43 @@ export function resolveBrillanoPurchase(
 export function getShopItemCurrentCost(itemId: BrillanoShopItemId, upgrades: PlayerUpgrades): number {
   const item = BRILLANO_SHOP_CATALOG.find((i) => i.id === itemId);
   if (!item) return 0;
-  if (itemId === 'sword') return item.cost + (Math.max(1, upgrades.swordLevel) - 1) * 14;
-  if (itemId === 'staff') return item.cost + (Math.max(1, upgrades.staffLevel) - 1) * 14;
-  if (itemId === 'vitality') return item.cost + (Math.max(1, upgrades.vitalityLevel) - 1) * 16;
+  if (itemId === 'sword') return item.cost + (Math.max(1, upgrades.swordLevel ?? 1) - 1) * 14;
+  if (itemId === 'staff') return item.cost + (Math.max(1, upgrades.staffLevel ?? 1) - 1) * 14;
+  if (itemId === 'vitality') return item.cost + (Math.max(1, upgrades.vitalityLevel ?? 1) - 1) * 16;
+  if (itemId === 'agility') return item.cost + (Math.max(1, upgrades.agilityLevel ?? 1) - 1) * 14;
   return item.cost;
+}
+
+/** Pure Act I First-Hour 4-Tramo progression evaluator */
+export function evaluateAct1Tramo(progress: Act1ProgressData): {
+  nextTramo: Act1Tramo;
+  advanced: boolean;
+  hour1Complete: boolean;
+} {
+  let nextTramo: Act1Tramo = progress.tramo;
+  if (
+    nextTramo === 1 &&
+    progress.tramo1EnemiesDefeated >= ACT1_TRAMO1_ENEMIES_TARGET &&
+    progress.tramo1BrillanosCollected >= ACT1_TRAMO1_BRILLANOS_TARGET
+  ) {
+    nextTramo = 2;
+  }
+  if (nextTramo === 2 && progress.campVisited && progress.shopPurchasedInCamp) {
+    nextTramo = 3;
+  }
+  if (
+    nextTramo === 3 &&
+    progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL &&
+    progress.nadiaClueFound
+  ) {
+    nextTramo = 4;
+  }
+  const hour1Complete = nextTramo === 4 && progress.ambushDefeated && progress.relicCollected;
+  return {
+    nextTramo,
+    advanced: nextTramo !== progress.tramo,
+    hour1Complete,
+  };
 }
 
 export function isAct1ObjectiveComplete(
@@ -473,11 +652,37 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       typeof rawUpg.staffLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.staffLevel))) : 1,
     vitalityLevel:
       typeof rawUpg.vitalityLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.vitalityLevel))) : 1,
+    agilityLevel:
+      typeof rawUpg.agilityLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.agilityLevel))) : 1,
   };
   const maxHp =
     typeof obj.playerMaxHp === 'number' && obj.playerMaxHp >= 100
       ? Math.min(200, Math.round(obj.playerMaxHp))
       : 100 + (upgrades.vitalityLevel - 1) * 20;
+
+  const rawA1 = (obj.act1Progress && typeof obj.act1Progress === 'object' ? obj.act1Progress : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawTramo = typeof rawA1.tramo === 'number' ? Math.max(1, Math.min(4, Math.floor(rawA1.tramo))) : 1;
+  const act1Progress: Act1ProgressData = {
+    tramo: rawTramo as Act1Tramo,
+    tramo1EnemiesDefeated:
+      typeof rawA1.tramo1EnemiesDefeated === 'number' ? Math.max(0, Math.floor(rawA1.tramo1EnemiesDefeated)) : 0,
+    tramo1BrillanosCollected:
+      typeof rawA1.tramo1BrillanosCollected === 'number'
+        ? Math.max(0, Math.floor(rawA1.tramo1BrillanosCollected))
+        : 0,
+    campVisited: Boolean(rawA1.campVisited),
+    shopPurchasedInCamp: Boolean(rawA1.shopPurchasedInCamp),
+    puzzleSwitchesActivated:
+      typeof rawA1.puzzleSwitchesActivated === 'number'
+        ? Math.max(0, Math.min(ACT1_PUZZLE_SWITCHES_TOTAL, Math.floor(rawA1.puzzleSwitchesActivated)))
+        : 0,
+    nadiaClueFound: Boolean(rawA1.nadiaClueFound),
+    ambushDefeated: Boolean(rawA1.ambushDefeated),
+    relicCollected: Boolean(rawA1.relicCollected),
+  };
 
   return {
     version: 1,
@@ -487,6 +692,10 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     actNumber: typeof obj.actNumber === 'number' ? obj.actNumber : worldId === 'alba' ? 1 : 0,
     actTitle: typeof obj.actTitle === 'string' ? obj.actTitle : worldId === 'alba' ? 'Acto I: El Claro del Alba' : 'Prólogo: El Santuario',
     brillanos: typeof obj.brillanos === 'number' && obj.brillanos >= 0 ? Math.floor(obj.brillanos) : 0,
+    elixirs:
+      typeof obj.elixirs === 'number' && obj.elixirs >= 0
+        ? Math.min(MAX_ELIXIRS, Math.floor(obj.elixirs))
+        : 0,
     playerHp: typeof obj.playerHp === 'number' && obj.playerHp > 0 ? Math.min(maxHp, Math.round(obj.playerHp)) : maxHp,
     playerMaxHp: maxHp,
     defeatedEnemies: typeof obj.defeatedEnemies === 'number' && obj.defeatedEnemies >= 0 ? Math.floor(obj.defeatedEnemies) : 0,
@@ -499,6 +708,7 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       typeof obj.drevonPhase === 'number'
         ? Math.max(1, Math.min(DREVON_TOTAL_PHASES, Math.floor(obj.drevonPhase)))
         : 1,
+    act1Progress,
     settings,
   };
 }
@@ -756,12 +966,14 @@ export function createInitialNewGameSave(settings: GameSettings): SaveData {
     actNumber: 0,
     actTitle: 'Prólogo: Asalto al Santuario',
     brillanos: 0,
+    elixirs: 0,
     playerHp: 100,
     playerMaxHp: 100,
     defeatedEnemies: 0,
     playerPos: { x: -1.6, z: 5.2 },
     upgrades: { ...DEFAULT_UPGRADES },
     drevonPhase: 1,
+    act1Progress: { ...DEFAULT_ACT1_PROGRESS },
     settings: { ...settings },
   };
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Pause, FastForward, Shield, ShoppingBag } from 'lucide-react';
+import { Volume2, VolumeX, Pause, FastForward, Shield, ShoppingBag, FlaskConical, Hand } from 'lucide-react';
 import type { GameSettings, HudSnapshot } from '../game/types';
 
 interface GameHUDProps {
@@ -10,6 +10,8 @@ interface GameHUDProps {
   onToggleMusic: () => void;
   onSkipCinematic: () => void;
   onOpenShop: () => void;
+  onInteract: () => void;
+  onUseElixir: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -20,6 +22,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleMusic,
   onSkipCinematic,
   onOpenShop,
+  onInteract,
+  onUseElixir,
 }) => {
   if (hud.phase === 'title') return null;
 
@@ -27,6 +31,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const hpPerHeart = hud.playerMaxHp / totalHearts;
   const isPlaying = hud.phase === 'prologue_battle' || hud.phase === 'act1_playing';
   const drevonPct = Math.max(0, Math.min(100, (hud.drevonHp / Math.max(1, hud.drevonMaxHp)) * 100));
+  const miniBossPct = Math.max(0, Math.min(100, (hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100));
 
   const speakerColor =
     hud.subtitle?.accent === 'violet'
@@ -35,6 +40,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       ? 'text-[#6ceeff]'
       : hud.subtitle?.accent === 'crimson'
       ? 'text-[#ff7878]'
+      : hud.subtitle?.accent === 'emerald'
+      ? 'text-[#6effb2]'
       : 'text-[#f2cc70]';
 
   return (
@@ -122,6 +129,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <span className="text-[#cfc6b4]">Brillanos</span>
                 </div>
 
+                {hud.elixirs > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#e7c572]/60">·</span>
+                    <button
+                      type="button"
+                      data-touch-button="true"
+                      tabIndex={-1}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onUseElixir();
+                      }}
+                      className="pointer-events-auto flex items-center gap-1 rounded border border-[#6effb2]/55 bg-[#122620]/90 px-1.5 py-0.5 text-[11px] font-semibold text-[#7cffbd] cursor-pointer"
+                    >
+                      <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                      <span>Q · x{hud.elixirs}</span>
+                    </button>
+                  </>
+                )}
+
                 {hud.isCrouching && (
                   <>
                     <span aria-hidden="true" className="text-[#e7c572]/60">·</span>
@@ -140,18 +167,63 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div />
           )}
 
-          {/* Top-Center: Active Objective & 4-Phase Drevon Shield Boss Bar */}
+          {/* Top-Center: Active Objective, 4-Tramo Progress & Boss / Mini-Boss Bars */}
           <div className="flex flex-col items-center gap-1.5 max-w-md text-center">
             {hud.objectiveTitle && !hud.showBossBar && (
               <div
-                className="rounded-lg px-3.5 py-1 border border-[#e7c572]/30"
-                style={{ backgroundColor: 'rgba(13, 17, 26, 0.76)' }}
+                data-testid="hud-objective-card"
+                className="rounded-lg px-3.5 py-1.5 border border-[#e7c572]/30"
+                style={{ backgroundColor: 'rgba(13, 17, 26, 0.8)' }}
               >
                 <div className="font-display text-xs sm:text-[13px] font-bold tracking-wider text-[#f5de9f]">
                   {hud.objectiveTitle}
                 </div>
                 <div className="text-[11px] text-[#dfd7c6] tabular-nums">
                   {hud.objectiveDetail}
+                </div>
+                {hud.worldId === 'alba' && (
+                  <div className="mt-1.5 flex items-center justify-center gap-1.5">
+                    {[1, 2, 3, 4].map((step) => (
+                      <div
+                        key={step}
+                        className="h-1.5 w-8 sm:w-10 rounded-full"
+                        style={{
+                          backgroundColor:
+                            step < hud.act1Tramo
+                              ? '#58f0c8'
+                              : step === hud.act1Tramo
+                              ? '#ffd257'
+                              : 'rgba(231, 197, 114, 0.22)',
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {hud.showMiniBossBar && (
+              <div
+                data-testid="miniboss-bar"
+                className="w-64 sm:w-80 rounded-lg px-3 py-1.5 border border-[#ff7e47]/65"
+                style={{ backgroundColor: 'rgba(26, 12, 16, 0.88)' }}
+              >
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="font-display font-bold tracking-wider text-[#ffba8c]">
+                    {hud.bossName}
+                  </span>
+                  <span className="text-[#f5ded0] font-semibold tabular-nums">
+                    {hud.bossHp}/{hud.bossMaxHp}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-sm bg-[#2b1418] border border-[#ff8652]/40">
+                  <div
+                    className="h-full transition-all duration-150"
+                    style={{
+                      width: `${miniBossPct}%`,
+                      background: 'linear-gradient(90deg, #b82222 0%, #ff8b3d 100%)',
+                    }}
+                  />
                 </div>
               </div>
             )}
@@ -290,8 +362,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        {/* Bottom Area: Subtitles + Desktop Control Hint */}
+        {/* Bottom Area: Contextual Interact Prompt + Subtitles + Desktop Control Hint */}
         <div className="flex flex-col items-center gap-2 pb-1">
+          {hud.interactPrompt && isPlaying && (
+            <button
+              type="button"
+              data-testid="interact-prompt"
+              data-touch-button="true"
+              tabIndex={-1}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onInteract();
+              }}
+              className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[#6effb2]/75 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-[#eafff4] shadow-lg cursor-pointer"
+              style={{ backgroundColor: 'rgba(12, 34, 28, 0.92)' }}
+            >
+              <Hand className="h-4 w-4 text-[#6effb2]" aria-hidden="true" />
+              <span className="rounded bg-[#6effb2]/20 px-1.5 py-0.5 font-display text-[11px] font-bold text-[#7effbe]">
+                {showTouchControls ? 'TOCAR' : 'F'}
+              </span>
+              <span>{hud.interactPrompt.label}</span>
+            </button>
+          )}
+
           {hud.subtitle && (
             <div
               data-testid="cinematic-subtitle"
@@ -316,7 +410,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="rounded-md px-3.5 py-1 text-[11px] sm:text-xs text-[#f2ebd9] tracking-wide"
               style={{ backgroundColor: 'rgba(10, 13, 22, 0.64)' }}
             >
-              WASD Mover · Ratón Cámara · Clic Izq / J Espada · Clic Der / K Báculo · E Especial · Espacio Saltar · C Agacharse · B Bazar · P Pausa
+              WASD Mover · Clic Izq/J Espada · Clic Der/K Báculo · E Especial · Espacio Saltar · C Agacharse · F Interactuar · Q Elixir · B Bazar
             </div>
           )}
         </div>

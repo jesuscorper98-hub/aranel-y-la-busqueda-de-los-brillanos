@@ -7,41 +7,63 @@ import {
   createBotw3dWorldBackdrop,
   createBrillanoMesh,
   createBrillanoShrine,
+  createCrystalSwitchPillar,
+  createDestructibleProp,
   createDrevonRig,
   createGoblinRig,
+  createHighlightedBrillanoRelic,
   createLushFoliagePatch,
+  createMerchantCamp,
+  createNadiaClueMesh,
   createNadiaRig,
   createNaturalTree,
   createOrganicBoulder,
   createStandingRunestone,
+  createStonePlatform,
+  type CrystalSwitchRef,
   type DrevonRig,
   type GoblinRig,
   type HumanoidRig,
+  type MerchantCampRef,
 } from './models';
 import {
+  ACT1_CAMP_POS,
+  ACT1_NADIA_CLUE_POS,
+  ACT1_NORTH_GATE_POS,
+  ACT1_PLATFORMS,
+  ACT1_PUZZLE_SWITCHES_TOTAL,
+  ACT1_TRAMO1_BRILLANOS_TARGET,
+  ACT1_TRAMO1_ENEMIES_TARGET,
+  ACT1_TRAMO_META,
+  DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
   computeAttackDamage,
   computeExposureFromBrightness,
   computeMovementSpeed,
+  computeStaminaRegenRate,
   detectDeviceProfile,
+  evaluateAct1Tramo,
   getDrevonWaveSpec,
   getEnemyBrillanoDropCount,
   groundHeightAt,
-  isAct1ObjectiveComplete,
   resolveAdaptiveQualityProfile,
   resolveBrillanoPurchase,
   resolveDrevonPhaseDamage,
+  surfaceHeightAt,
   type AdaptiveQualityProfile,
 } from './rules';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import type {
+  Act1ProgressData,
+  Act1Tramo,
   ActionButtonName,
   BrillanoShopItemId,
   GamePhase,
   GameSettings,
   HudSnapshot,
+  InteractPromptState,
   PlayerUpgrades,
   SaveData,
   SubtitleState,
@@ -52,6 +74,8 @@ import type {
 interface GoblinEntity {
   id: number;
   variant: 'chaser' | 'ranged' | 'brute';
+  tag?: 'tramo1' | 'tramo3' | 'ambush' | 'chief';
+  isBoss?: boolean;
   rig: GoblinRig;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -63,6 +87,22 @@ interface GoblinEntity {
   hitFlash: number;
   koTimer: number;
   gaitPhase: number;
+}
+
+interface DestructibleEntity {
+  id: number;
+  kind: 'crate' | 'urn';
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  destroyed: boolean;
+  dropCount: number;
+}
+
+interface CrystalSwitchEntity {
+  id: number;
+  ref: CrystalSwitchRef;
+  pos: THREE.Vector3;
+  activated: boolean;
 }
 
 interface BrillanoEntity {
@@ -94,7 +134,7 @@ interface ParticleSlot {
 
 const MAX_PARTICLES = 84;
 const PLAYABLE_RADIUS_SANCTUARY = 29;
-const PLAYABLE_RADIUS_ALBA = 36;
+const PLAYABLE_RADIUS_ALBA = 55;
 
 // Reusable scratch math objects (Zero GC inside render loop)
 const _v1 = new THREE.Vector3();
@@ -124,6 +164,7 @@ export class GameEngine {
   private container: HTMLElement;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private onAutoSave?: (save: SaveData) => void;
+  private onRequestOpenShop?: () => void;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -152,6 +193,14 @@ export class GameEngine {
   private albaWorld = new THREE.Group();
   private actorGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
+
+  // Act I First-Hour landmark refs
+  private merchantCampRef: MerchantCampRef | null = null;
+  private nadiaClueMesh: THREE.Group | null = null;
+  private highlightedRelicMesh: THREE.Group | null = null;
+  private destructibles: DestructibleEntity[] = [];
+  private crystalSwitches: CrystalSwitchEntity[] = [];
+  private ambushSpawned = false;
 
   // Main characters
   private aranel: HumanoidRig;
@@ -229,11 +278,14 @@ export class GameEngine {
 
   // Progression & currency stats
   private brillanosCount = 0;
+  private elixirsCount = 0;
+  private act1Progress: Act1ProgressData = { ...DEFAULT_ACT1_PROGRESS };
+  private interactPrompt: InteractPromptState | null = null;
   private act1BrillanosCollected = 0;
-  private act1BrillanosTarget = 5;
+  private act1BrillanosTarget = ACT1_TRAMO1_BRILLANOS_TARGET;
   private defeatedEnemies = 0;
   private act1EnemiesDefeated = 0;
-  private act1EnemiesTarget = 4;
+  private act1EnemiesTarget = ACT1_TRAMO1_ENEMIES_TARGET;
   private elapsedSeconds = 0;
   private damageTaken = 0;
 
@@ -271,12 +323,14 @@ export class GameEngine {
     container: HTMLElement,
     initialSettings: GameSettings,
     onHudUpdate: (snapshot: HudSnapshot) => void,
-    onAutoSave?: (save: SaveData) => void
+    onAutoSave?: (save: SaveData) => void,
+    onRequestOpenShop?: () => void
   ) {
     this.container = container;
     this.settings = { ...initialSettings };
     this.onHudUpdate = onHudUpdate;
     this.onAutoSave = onAutoSave;
+    this.onRequestOpenShop = onRequestOpenShop;
     this.isSoftwareGl = detectSoftwareWebGL();
     const deviceKind = detectDeviceProfile(
       window.innerWidth,
@@ -644,7 +698,7 @@ export class GameEngine {
     this.clouds3D.push(...backdrop.clouds);
     this.albaWorld.add(this.buildTerrainMesh('alba'));
 
-    // Winding feathered mossy flagstone trail leading through the dawn meadow to the northern stone portal
+    // Winding feathered mossy flagstone trail connecting Tramo 1 -> Camp -> Ruins -> North Gate
     const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.cobbleMap,
@@ -657,28 +711,54 @@ export class GameEngine {
     });
     const slabGeo = new THREE.PlaneGeometry(5.6, 5.6);
     slabGeo.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 12; i++) {
-      const t = i / 11;
-      const z = 11 - t * 32;
-      const x = Math.sin(t * Math.PI * 1.35) * 3.6;
+    const trailNodes: Array<[number, number]> = [
+      [0, 30], [0, 24], [-2, 18], [-6, 13], [-10, 9],
+      [-5, 4], [1, 0], [6, -4], [4, -10], [0, -16],
+      [0, -24], [0, -30], [0, -35],
+    ];
+    trailNodes.forEach(([tx, tz], i) => {
       const slab = new THREE.Mesh(slabGeo, cobbleMat);
-      slab.position.set(x, groundHeightAt(x, z, 'alba') + 0.025, z);
-      slab.rotation.y = i * 0.7;
+      slab.position.set(tx, groundHeightAt(tx, tz, 'alba') + 0.025, tz);
+      slab.rotation.y = i * 0.65;
       slab.receiveShadow = true;
       this.albaWorld.add(slab);
+    });
+
+    // TRAMO 2: Bram's Campamento & Brillano Forge Altar on the western clearing
+    this.merchantCampRef = createMerchantCamp(this.textures);
+    this.merchantCampRef.group.position.set(
+      ACT1_CAMP_POS.x,
+      groundHeightAt(ACT1_CAMP_POS.x, ACT1_CAMP_POS.z, 'alba'),
+      ACT1_CAMP_POS.z
+    );
+    this.merchantCampRef.group.rotation.y = 0.68;
+    this.albaWorld.add(this.merchantCampRef.group);
+
+    // TRAMO 3: Walkable Elevated Carved Stone Ruin Platforms & Central Clue Dais
+    for (const p of ACT1_PLATFORMS) {
+      const plat = createStonePlatform(this.textures, p.width, p.depth, p.topY);
+      plat.position.set(p.x, groundHeightAt(p.x, p.z, 'alba'), p.z);
+      this.albaWorld.add(plat);
     }
 
-    // Curved Ancient Mossy Portal Archway on the northern rise
+    // TRAMO 4: Curved Ancient Mossy Portal Archway sealing the northern passage to Act II
     const arch = createAncientArchway(this.textures);
-    arch.position.set(0, groundHeightAt(0, -23, 'alba'), -23);
+    arch.position.set(
+      ACT1_NORTH_GATE_POS.x,
+      groundHeightAt(ACT1_NORTH_GATE_POS.x, ACT1_NORTH_GATE_POS.z, 'alba'),
+      ACT1_NORTH_GATE_POS.z
+    );
     this.albaWorld.add(arch);
 
-    // Glowing Cyan Standing Runestones along the path
+    // Glowing Cyan Standing Runestones guiding the player smoothly across all 4 zones
     for (const [rx, rz, sc, rot] of [
-      [-6.8, 3.2, 1.05, 0.4],
-      [-5.4, 1.8, 0.72, 0.65],
-      [7.4, -12.5, 1.15, -0.5],
-      [-9.2, -11.5, 0.95, 0.55],
+      [-6.5, 24.0, 1.0, 0.35],
+      [6.8, 22.5, 0.92, -0.4],
+      [-7.2, 11.5, 1.05, 0.5],
+      [7.4, -2.5, 1.12, -0.45],
+      [-9.2, -16.5, 0.96, 0.55],
+      [9.4, -28.5, 1.1, -0.5],
+      [-9.4, -28.5, 1.1, 0.5],
     ]) {
       const rune = createStandingRunestone(this.textures, sc);
       rune.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
@@ -686,32 +766,32 @@ export class GameEngine {
       this.albaWorld.add(rune);
     }
 
-    // Golden-dawn wildflowers & ferns along the trail
-    for (let s = 0; s < 10; s++) {
+    // Golden-dawn wildflowers & ferns framing the valley trail
+    for (let s = 0; s < 14; s++) {
       const side = s % 2 === 0 ? -1 : 1;
-      const sx = side * (4.6 + (s % 3) * 2.2);
-      const sz = 9 - s * 3.1;
+      const sx = side * (6.2 + (s % 3) * 3.4);
+      const sz = 28 - s * 4.8;
       const patch = createLushFoliagePatch(this.textures, 'alba', 0.95 + (s % 3) * 0.2, s + 5);
       patch.position.set(sx, groundHeightAt(sx, sz, 'alba'), sz);
       this.albaWorld.add(patch);
     }
 
-    // Golden-dawn illustrated botanical trees & mossy boulders
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
+    // Golden-dawn illustrated botanical trees & mossy boulders framing the expanded valley rim
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2;
       const normAng = Math.atan2(Math.sin(ang), Math.cos(ang));
-      if (Math.abs(normAng + Math.PI / 2) < 0.36) continue;
+      if (Math.abs(normAng + Math.PI / 2) < 0.28) continue;
 
-      const dist = 23 + (i % 4) * 6.0;
+      const dist = 42 + (i % 4) * 4.8;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      const tree = createNaturalTree(this.textures, 0.94 + (i % 3) * 0.18, 'golden', i + 17);
+      const tree = createNaturalTree(this.textures, 0.96 + (i % 3) * 0.18, 'golden', i + 17);
       tree.position.set(x, groundHeightAt(x, z, 'alba'), z);
       this.albaWorld.add(tree);
 
       if (i % 3 === 0) {
-        const rx = Math.cos(ang + 0.1) * (dist - 6);
-        const rz = Math.sin(ang + 0.1) * (dist - 6);
+        const rx = Math.cos(ang + 0.1) * (dist - 5.5);
+        const rz = Math.sin(ang + 0.1) * (dist - 5.5);
         const rock = createOrganicBoulder(this.textures, 1.1 + (i % 3) * 0.3, i + 9);
         rock.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
         this.albaWorld.add(rock);
@@ -736,7 +816,7 @@ export class GameEngine {
     } else {
       // Golden dawn atmosphere for El Claro del Alba (Act I)
       this.scene.background = new THREE.Color(0x88b8e2);
-      this.scene.fog = new THREE.FogExp2(0xe2c298, 0.0036);
+      this.scene.fog = new THREE.FogExp2(0xe2c298, 0.0032);
       this.sunLight.color.setHex(0xffda94);
       this.sunLight.position.set(-22, 22, 20);
       this.hemiLight.color.setHex(0xffeac4);
@@ -753,11 +833,28 @@ export class GameEngine {
 
     for (const p of this.projectiles) this.fxGroup.remove(p.mesh);
     this.projectiles = [];
+
+    for (const d of this.destructibles) this.actorGroup.remove(d.mesh);
+    this.destructibles = [];
+
+    for (const sw of this.crystalSwitches) this.actorGroup.remove(sw.ref.group);
+    this.crystalSwitches = [];
+
+    if (this.nadiaClueMesh) {
+      this.actorGroup.remove(this.nadiaClueMesh);
+      this.nadiaClueMesh = null;
+    }
+    if (this.highlightedRelicMesh) {
+      this.actorGroup.remove(this.highlightedRelicMesh);
+      this.highlightedRelicMesh = null;
+    }
+    this.ambushSpawned = false;
+    this.interactPrompt = null;
   }
 
-  private spawnBrillano(x: number, z: number, variant: 'cyan' | 'gold' = 'cyan'): void {
+  private spawnBrillano(x: number, z: number, variant: 'cyan' | 'gold' = 'cyan', customY?: number): void {
     const mesh = createBrillanoMesh(variant);
-    const y = groundHeightAt(x, z, this.worldId);
+    const y = customY ?? surfaceHeightAt(x, z, this.worldId, 999);
     mesh.position.set(x, y, z);
     this.actorGroup.add(mesh);
     this.brillanos.push({
@@ -769,16 +866,61 @@ export class GameEngine {
     });
   }
 
-  private spawnGoblin(variant: 'chaser' | 'ranged' | 'brute', x: number, z: number): void {
+  private spawnDestructible(kind: 'crate' | 'urn', x: number, z: number, dropCount = 3): void {
+    const mesh = createDestructibleProp(this.textures, kind);
+    const y = surfaceHeightAt(x, z, this.worldId, 999);
+    mesh.position.set(x, y, z);
+    this.actorGroup.add(mesh);
+    this.destructibles.push({
+      id: this.nextEntityId++,
+      kind,
+      mesh,
+      pos: new THREE.Vector3(x, y, z),
+      destroyed: false,
+      dropCount,
+    });
+  }
+
+  private spawnCrystalSwitch(x: number, z: number, preActivated = false): void {
+    const ref = createCrystalSwitchPillar(this.textures);
+    const y = surfaceHeightAt(x, z, this.worldId, 999);
+    ref.group.position.set(x, y, z);
+    if (preActivated) {
+      ref.crystalMat.color.setHex(0x5ef0ff);
+      ref.crystalMat.emissive.setHex(0x16b4ff);
+      ref.crystalMat.emissiveIntensity = 1.9;
+      ref.ringMat.color.setHex(0x7ef2ff);
+    }
+    this.actorGroup.add(ref.group);
+    this.crystalSwitches.push({
+      id: this.nextEntityId++,
+      ref,
+      pos: new THREE.Vector3(x, y, z),
+      activated: preActivated,
+    });
+  }
+
+  private spawnGoblin(
+    variant: 'chaser' | 'ranged' | 'brute',
+    x: number,
+    z: number,
+    tag?: 'tramo1' | 'tramo3' | 'ambush' | 'chief',
+    isBoss = false
+  ): void {
     const rig = createGoblinRig(variant, this.textures);
+    if (isBoss) {
+      rig.root.scale.setScalar(1.62);
+    }
     const y = groundHeightAt(x, z, this.worldId);
     rig.root.position.set(x, y, z);
     this.actorGroup.add(rig.root);
 
-    const maxHp = variant === 'brute' ? 70 : variant === 'ranged' ? 38 : 42;
+    const maxHp = isBoss ? 220 : variant === 'brute' ? 76 : variant === 'ranged' ? 38 : 42;
     this.goblins.push({
       id: this.nextEntityId++,
       variant,
+      tag,
+      isBoss,
       rig,
       pos: new THREE.Vector3(x, y, z),
       vel: new THREE.Vector3(),
@@ -907,6 +1049,8 @@ export class GameEngine {
     this.isCrouching = false;
     this.isLockedOn = false;
     this.brillanosCount = 0;
+    this.elixirsCount = 0;
+    this.act1Progress = { ...DEFAULT_ACT1_PROGRESS };
     this.upgrades = { ...DEFAULT_UPGRADES };
     this.playerMaxHp = 100;
     this.playerHp = 100;
@@ -969,11 +1113,17 @@ export class GameEngine {
     this.clearDynamicEntities();
     this.paused = false;
     this.keys.clear();
-    this.upgrades = save.upgrades ? { ...save.upgrades } : { ...DEFAULT_UPGRADES };
+    this.upgrades = save.upgrades
+      ? { ...DEFAULT_UPGRADES, ...save.upgrades }
+      : { ...DEFAULT_UPGRADES };
     this.playerMaxHp = save.playerMaxHp || 100 + (this.upgrades.vitalityLevel - 1) * 20;
     this.playerHp = Math.min(this.playerMaxHp, save.playerHp);
     this.brillanosCount = save.brillanos;
+    this.elixirsCount = save.elixirs ?? 0;
     this.defeatedEnemies = save.defeatedEnemies;
+    this.act1Progress = save.act1Progress ? { ...DEFAULT_ACT1_PROGRESS, ...save.act1Progress } : { ...DEFAULT_ACT1_PROGRESS };
+    this.act1BrillanosCollected = this.act1Progress.tramo1BrillanosCollected;
+    this.act1EnemiesDefeated = this.act1Progress.tramo1EnemiesDefeated;
     this.isCrouching = false;
     this.isLockedOn = false;
     this.blackFadeOpacity = 0;
@@ -982,7 +1132,7 @@ export class GameEngine {
     this.aranel.bodyGroup.position.set(0, 0, 0);
 
     if (save.worldId === 'alba' || save.phase === 'act1_playing') {
-      this.setupAct1Gameplay(save.playerPos.x, save.playerPos.z);
+      this.setupAct1Gameplay(save.playerPos.x, save.playerPos.z, true);
     } else {
       this.setWorldTheme('sanctuary');
       this.playerPos.set(save.playerPos.x, groundHeightAt(save.playerPos.x, save.playerPos.z, 'sanctuary'), save.playerPos.z);
@@ -1139,9 +1289,10 @@ export class GameEngine {
     this.nadia.root.visible = false;
     this.drevonPresent = false;
     this.drevon.root.visible = false;
+    this.act1Progress = { ...DEFAULT_ACT1_PROGRESS };
 
     this.playerHp = this.playerMaxHp;
-    this.playerPos.set(0, groundHeightAt(0, 8, 'alba'), 8);
+    this.playerPos.set(0, groundHeightAt(0, 29, 'alba'), 29);
     this.playerYaw = Math.PI;
     this.aranel.root.position.copy(this.playerPos);
     this.aranel.root.rotation.y = this.playerYaw;
@@ -1154,25 +1305,202 @@ export class GameEngine {
     this.emitHud();
   }
 
-  private populateAct1Entities(): void {
-    this.act1BrillanosCollected = 0;
-    this.act1EnemiesDefeated = 0;
+  /** Direct entry into Act I Hour 1 (used by ?autostart=act1 or ?autostart=act1_tramo2..4) */
+  public startAct1Direct(targetTramo: Act1Tramo = 1): void {
+    this.audio.unlock();
+    this.clearDynamicEntities();
+    this.paused = false;
+    this.keys.clear();
+    this.upgrades = { ...DEFAULT_UPGRADES };
+    this.playerMaxHp = 100;
+    this.playerHp = 100;
+    this.stamina = 100;
+    this.elixirsCount = 0;
+    this.brillanosCount = targetTramo >= 2 ? 32 : 8;
+    this.act1Progress = {
+      tramo: targetTramo,
+      tramo1EnemiesDefeated: targetTramo >= 2 ? ACT1_TRAMO1_ENEMIES_TARGET : 0,
+      tramo1BrillanosCollected: targetTramo >= 2 ? ACT1_TRAMO1_BRILLANOS_TARGET : 0,
+      campVisited: targetTramo >= 3,
+      shopPurchasedInCamp: targetTramo >= 3,
+      puzzleSwitchesActivated: targetTramo >= 4 ? ACT1_PUZZLE_SWITCHES_TOTAL : 0,
+      nadiaClueFound: targetTramo >= 4,
+      ambushDefeated: false,
+      relicCollected: false,
+    };
 
-    // 5 luminous Brillanos across El Claro del Alba landmarks
-    this.spawnBrillano(-8.5, -2.0, 'cyan');
-    this.spawnBrillano(9.2, -3.5, 'gold');
-    this.spawnBrillano(-12.0, -14.5, 'gold');
-    this.spawnBrillano(7.8, -14.0, 'cyan');
-    this.spawnBrillano(0, -20.5, 'gold');
-
-    // 4 patrolling Duendecillos covering all 3 distinct archetypes
-    this.spawnGoblin('chaser', -7.5, -6.5);
-    this.spawnGoblin('ranged', 9.5, -9.5);
-    this.spawnGoblin('chaser', -3.0, -14.5);
-    this.spawnGoblin('brute', 1.5, -18.0);
+    const spawnByTramo: Record<Act1Tramo, [number, number]> = {
+      1: [0, 29],
+      2: [-8.5, 11.2],
+      3: [5.5, -1.5],
+      4: [0, -24.5],
+    };
+    const [sx, sz] = spawnByTramo[targetTramo];
+    this.setupAct1Gameplay(sx, sz, true);
   }
 
-  private setupAct1Gameplay(spawnX = 0, spawnZ = 8): void {
+  private populateAct1Entities(): void {
+    this.act1BrillanosCollected = this.act1Progress.tramo1BrillanosCollected;
+    this.act1EnemiesDefeated = this.act1Progress.tramo1EnemiesDefeated;
+
+    // --- TRAMO 1: Claro del Despertar (straggler goblins, fallen Brillanos & destructible crates) ---
+    if (this.act1Progress.tramo === 1) {
+      this.spawnBrillano(-3.5, 25.0, 'cyan');
+      this.spawnBrillano(3.8, 24.4, 'gold');
+      this.spawnBrillano(-5.2, 20.2, 'gold');
+      this.spawnBrillano(5.0, 19.6, 'cyan');
+
+      this.spawnGoblin('chaser', -4.2, 19.0, 'tramo1');
+      this.spawnGoblin('chaser', 4.4, 18.2, 'tramo1');
+      this.spawnGoblin('ranged', 0.5, 14.5, 'tramo1');
+    }
+
+    // Destructible crates & urns along the waking road, Bram's camp & Tramo 3 ruins (yield Brillanos!)
+    this.spawnDestructible('crate', -6.8, 22.8, 3);
+    this.spawnDestructible('crate', 6.4, 21.5, 3);
+    this.spawnDestructible('crate', -7.2, 9.8, 4);
+    this.spawnDestructible('crate', -8.6, 5.2, 4);
+    this.spawnDestructible('urn', 8.2, -5.0, 3);
+    this.spawnDestructible('urn', 15.2, -7.6, 4); // perched atop step_2!
+    this.spawnDestructible('urn', -11.4, -10.5, 3);
+
+    // Extra Brillanos near camp and elevated platforms to reward exploration
+    this.spawnBrillano(-7.8, 12.2, 'gold');
+    this.spawnBrillano(10.5, -3.5, 'cyan'); // atop step_1
+    this.spawnBrillano(13.8, -14.2, 'gold'); // atop step_3
+
+    // --- TRAMO 3: 3 Crystal Switch Pillars for the Echo Puzzle ---
+    const switchCoords: Array<[number, number]> = [
+      [8.4, -1.6], // Ground ruin crystal (east trail)
+      [13.8, -14.2], // High stepping platform #3 crystal (jump or hit with staff!)
+      [-13.5, -13.5], // West elevated stone ledge crystal
+    ];
+    switchCoords.forEach(([sx, sz], idx) => {
+      this.spawnCrystalSwitch(sx, sz, idx < this.act1Progress.puzzleSwitchesActivated);
+    });
+
+    // Guarding goblins patrolling Tramo 3 ruins (if not yet past Tramo 3)
+    if (this.act1Progress.tramo <= 3) {
+      this.spawnGoblin('chaser', 7.2, -8.5, 'tramo3');
+      this.spawnGoblin('ranged', -9.8, -12.0, 'tramo3');
+    }
+
+    // Reveal Nadia's glowing cloak clue on the central dais if puzzle is solved and clue not yet collected
+    if (
+      this.act1Progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL &&
+      !this.act1Progress.nadiaClueFound
+    ) {
+      this.revealNadiaClue(false);
+    }
+
+    // Spawn Tramo 4 northern ambush if entering directly into Tramo 4
+    if (this.act1Progress.tramo === 4 && !this.act1Progress.ambushDefeated) {
+      this.spawnAct1Ambush();
+    } else if (this.act1Progress.ambushDefeated && !this.act1Progress.relicCollected) {
+      this.spawnHighlightedRelic();
+    }
+  }
+
+  private revealNadiaClue(announce = true): void {
+    if (this.nadiaClueMesh) return;
+    this.nadiaClueMesh = createNadiaClueMesh(this.textures);
+    const y = surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999);
+    this.nadiaClueMesh.position.set(ACT1_NADIA_CLUE_POS.x, y, ACT1_NADIA_CLUE_POS.z);
+    this.actorGroup.add(this.nadiaClueMesh);
+
+    if (announce) {
+      this.audio.playBrillanoCollect();
+      this.spawnParticleBurst(_v2.set(ACT1_NADIA_CLUE_POS.x, y + 1.0, ACT1_NADIA_CLUE_POS.z), 28, 0x62f2ff, 6.8, 1.15);
+      this.spawnBrillanoBurst(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z + 2.8, 6);
+      this.setSubtitle(
+        'NARRADOR',
+        'Los tres cristales resuenan al unísono... ¡Un rastro luminoso de Nadia ha aparecido en el altar central!',
+        'gold',
+        4.6
+      );
+    }
+  }
+
+  private spawnAct1Ambush(): void {
+    if (this.ambushSpawned) return;
+    this.ambushSpawned = true;
+    const gateZ = ACT1_NORTH_GATE_POS.z + 5.5;
+    this.spawnGoblin('chaser', -5.5, gateZ + 2.2, 'ambush');
+    this.spawnGoblin('chaser', 5.5, gateZ + 2.2, 'ambush');
+    this.spawnGoblin('ranged', -7.2, gateZ - 1.4, 'ambush');
+    this.spawnGoblin('ranged', 7.2, gateZ - 1.4, 'ambush');
+    this.spawnGoblin('brute', 3.4, gateZ, 'ambush');
+    // Ambush Leader Mini-Boss: Caudillo Korvak!
+    this.spawnGoblin('brute', 0, gateZ - 1.0, 'chief', true);
+
+    this.audio.playDrevonRoar();
+    this.trauma = Math.min(1, this.trauma + 0.42);
+    this.spawnParticleBurst(_v2.set(0, 1.4, gateZ), 26, 0xff6b42, 6.8, 1.15);
+    this.setSubtitle(
+      'ARANEL',
+      '¡Una emboscada ante el Arco del Norte! ¡El Caudillo Korvak y su banda bloquean el paso!',
+      'crimson',
+      4.5
+    );
+    this.emitHud();
+  }
+
+  private spawnHighlightedRelic(): void {
+    if (this.highlightedRelicMesh) return;
+    this.highlightedRelicMesh = createHighlightedBrillanoRelic();
+    const rx = ACT1_NORTH_GATE_POS.x;
+    const rz = ACT1_NORTH_GATE_POS.z + 3.0;
+    const ry = groundHeightAt(rx, rz, 'alba');
+    this.highlightedRelicMesh.position.set(rx, ry, rz);
+    this.actorGroup.add(this.highlightedRelicMesh);
+    this.spawnParticleBurst(_v2.set(rx, ry + 1.5, rz), 30, 0xffe066, 7.2, 1.2);
+  }
+
+  private checkAct1Progression(silent = false): void {
+    if (this.worldId !== 'alba' || this.phase !== 'act1_playing') return;
+    const res = evaluateAct1Tramo(this.act1Progress);
+    if (res.advanced) {
+      this.act1Progress.tramo = res.nextTramo;
+      if (!silent) {
+        if (res.nextTramo === 2) {
+          this.setSubtitle(
+            'ARANEL',
+            'El claro está despejado. Veo una hoguera al oeste... Iré al campamento para mejorar mi equipo con Brillanos.',
+            'crimson',
+            4.6
+          );
+        } else if (res.nextTramo === 3) {
+          this.setSubtitle(
+            'BRAM',
+            '¡Buena compra, Aranel! Sube por las plataformas de las Ruinas del Eco y activa los 3 cristales para hallar el rastro de Nadia.',
+            'emerald',
+            4.8
+          );
+        } else if (res.nextTramo === 4) {
+          this.spawnAct1Ambush();
+        }
+      }
+      this.triggerAutoSave();
+      this.emitHud();
+    }
+
+    if (res.hour1Complete) {
+      this.phase = 'act1_complete';
+      document.body.dataset.state = 'gameover';
+      document.exitPointerLock?.();
+      this.audio.playBrillanoCollect();
+      this.setSubtitle(
+        'ARANEL',
+        '¡He recuperado la Reliquia del Alba! El paso hacia las Mazmorras de Piedra Viva está abierto. ¡Resiste, Nadia!',
+        'gold',
+        5.0
+      );
+      this.triggerAutoSave();
+      this.emitHud();
+    }
+  }
+
+  private setupAct1Gameplay(spawnX = 0, spawnZ = 29, fromLoadOrDirect = false): void {
     this.setWorldTheme('alba');
     this.phase = 'act1_playing';
     document.body.dataset.state = 'playing';
@@ -1182,16 +1510,58 @@ export class GameEngine {
     this.drevon.root.visible = false;
     this.blackFadeOpacity = 0;
     this.narrativeOverlayText = '';
-    this.playerPos.set(spawnX, groundHeightAt(spawnX, spawnZ, 'alba'), spawnZ);
+    this.playerPos.set(spawnX, surfaceHeightAt(spawnX, spawnZ, 'alba', 999), spawnZ);
     this.playerYaw = Math.PI;
+    this.prevPlayerYaw = Math.PI;
     this.camYaw = 0;
     this.camPitch = 0.26;
     this.aranel.bodyGroup.rotation.set(0, 0, 0);
     this.aranel.bodyGroup.position.set(0, 0, 0);
 
-    if (this.brillanos.length === 0 && this.goblins.length === 0) {
+    if (this.brillanos.length === 0 && this.goblins.length === 0 && this.crystalSwitches.length === 0) {
       this.populateAct1Entities();
     }
+
+    // Immediate snap of camera & actors so first frame is clean
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.y = this.playerYaw;
+    const horizDist = Math.cos(this.camPitch) * this.camDist;
+    const vertDist = Math.sin(this.camPitch) * this.camDist + 1.9;
+    this.camCurrentPos.set(
+      this.playerPos.x + Math.sin(this.camYaw) * horizDist,
+      this.playerPos.y + vertDist,
+      this.playerPos.z + Math.cos(this.camYaw) * horizDist
+    );
+    this.camCurrentLook.set(this.playerPos.x, this.playerPos.y + 1.55, this.playerPos.z);
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+    this.renderer.render(this.scene, this.camera);
+
+    if (fromLoadOrDirect || this.act1Progress.tramo === 1) {
+      if (this.act1Progress.tramo === 1) {
+        this.setSubtitle(
+          'ARANEL',
+          'Nadia... Drevon se la llevó hacia el norte con parte de los Brillanos. Despejaré este claro y recogeré los Brillanos caídos.',
+          'crimson',
+          4.8
+        );
+      } else if (this.act1Progress.tramo === 2) {
+        this.setSubtitle(
+          'BRAM',
+          '¡Ey, viajero! Acércate a mi puesto del Campamento del Alba para cambiar tus Brillanos por mejoras.',
+          'emerald',
+          4.4
+        );
+      } else if (this.act1Progress.tramo === 3) {
+        this.setSubtitle(
+          'ARANEL',
+          'Estas son las Ruinas del Eco. Si activo los 3 cristales con mi espada o mi báculo, revelarán el rastro de Nadia.',
+          'crimson',
+          4.6
+        );
+      }
+    }
+
     this.audio.setMood('alba');
     this.emitHud();
     this.triggerAutoSave();
@@ -1206,7 +1576,7 @@ export class GameEngine {
       this.beginAct1Transition();
     } else if (this.phase === 'act1_wakeup') {
       this.audio.playUiConfirm();
-      this.setupAct1Gameplay(0, 8);
+      this.setupAct1Gameplay(0, 29);
     }
   }
 
@@ -1263,6 +1633,66 @@ export class GameEngine {
     if (typeof input.lookY === 'number') this.touchInput.lookY = input.lookY;
   }
 
+  public useElixir(): boolean {
+    if (this.elixirsCount <= 0 || this.playerHp >= this.playerMaxHp) return false;
+    this.elixirsCount -= 1;
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 50);
+    this.audio.playBrillanoCollect();
+    this.spawnParticleBurst(
+      this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+      16,
+      0x6effb2,
+      4.5,
+      0.9
+    );
+    this.setSubtitle('ARANEL', '¡Elixir del Alba usado! +50 PS restaurados.', 'gold', 2.4);
+    this.emitHud();
+    this.triggerAutoSave();
+    return true;
+  }
+
+  public interactWithWorld(): void {
+    if (this.phase !== 'act1_playing' || !this.interactPrompt) return;
+    if (this.interactPrompt.id === 'camp_merchant') {
+      this.act1Progress.campVisited = true;
+      this.audio.playUiConfirm();
+      this.setSubtitle(
+        'BRAM',
+        '¡Bienvenido al Campamento del Alba! Vi a Drevon volar al norte con Nadia. Gasta tus Brillanos aquí para prepararte.',
+        'emerald',
+        4.6
+      );
+      this.triggerAutoSave();
+      this.onRequestOpenShop?.();
+    } else if (this.interactPrompt.id === 'nadia_clue') {
+      this.inspectNadiaClue();
+    }
+  }
+
+  private inspectNadiaClue(): void {
+    if (this.act1Progress.nadiaClueFound) return;
+    this.act1Progress.nadiaClueFound = true;
+    if (this.nadiaClueMesh) {
+      this.actorGroup.remove(this.nadiaClueMesh);
+      this.nadiaClueMesh = null;
+    }
+    this.audio.playBrillanoCollect();
+    this.spawnParticleBurst(
+      _v2.set(ACT1_NADIA_CLUE_POS.x, surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999) + 1.0, ACT1_NADIA_CLUE_POS.z),
+      22,
+      0x62f2ff,
+      5.5,
+      1.0
+    );
+    this.setSubtitle(
+      'ARANEL',
+      '¡Es un trozo de la capa de Nadia y su broche! Dejó una señal hacia el Arco del Norte... ¡Voy tras ella!',
+      'cyan',
+      4.8
+    );
+    this.checkAct1Progression(false);
+  }
+
   public triggerAction(action: ActionButtonName): void {
     this.audio.unlock();
     if (this.paused || this.orientationBlocked) return;
@@ -1296,6 +1726,12 @@ export class GameEngine {
         this.isLockedOn = !this.isLockedOn;
         this.emitHud();
         break;
+      case 'interact':
+        this.interactWithWorld();
+        break;
+      case 'useElixir':
+        this.useElixir();
+        break;
     }
   }
 
@@ -1310,6 +1746,7 @@ export class GameEngine {
     const res = resolveBrillanoPurchase(
       {
         brillanos: this.brillanosCount,
+        elixirs: this.elixirsCount,
         playerHp: this.playerHp,
         playerMaxHp: this.playerMaxHp,
         upgrades: this.upgrades,
@@ -1321,6 +1758,7 @@ export class GameEngine {
     }
 
     this.brillanosCount = res.nextState.brillanos;
+    this.elixirsCount = res.nextState.elixirs ?? this.elixirsCount;
     this.playerHp = res.nextState.playerHp;
     this.playerMaxHp = res.nextState.playerMaxHp;
     this.upgrades = res.nextState.upgrades;
@@ -1332,6 +1770,13 @@ export class GameEngine {
       5.2,
       0.95
     );
+
+    if (this.worldId === 'alba' && this.phase === 'act1_playing') {
+      this.act1Progress.campVisited = true;
+      this.act1Progress.shopPurchasedInCamp = true;
+      this.checkAct1Progression(false);
+    }
+
     this.emitHud();
     this.triggerAutoSave();
     return { ok: true };
@@ -1347,20 +1792,25 @@ export class GameEngine {
       this.phase === 'act1_wakeup' ||
       this.phase === 'act1_playing' ||
       this.phase === 'act1_complete';
+    const tramoMeta = ACT1_TRAMO_META[this.act1Progress.tramo];
     return {
       version: 1,
       savedAt: new Date().toISOString(),
       phase: isAct1 ? 'act1_playing' : 'prologue_battle',
       worldId: isAct1 ? 'alba' : 'sanctuary',
       actNumber: isAct1 ? 1 : 0,
-      actTitle: isAct1 ? 'Acto I: El Claro del Alba' : `Prólogo · Fase ${this.drevonPhase}/4`,
+      actTitle: isAct1
+        ? `Acto I · Tramo ${this.act1Progress.tramo}/4 (${tramoMeta.shortTitle})`
+        : `Prólogo · Fase ${this.drevonPhase}/4`,
       brillanos: this.brillanosCount,
+      elixirs: this.elixirsCount,
       playerHp: Math.max(20, Math.round(this.playerHp)),
       playerMaxHp: this.playerMaxHp,
       defeatedEnemies: this.defeatedEnemies,
       playerPos: { x: Number(this.playerPos.x.toFixed(2)), z: Number(this.playerPos.z.toFixed(2)) },
       upgrades: { ...this.upgrades },
       drevonPhase: this.drevonPhase,
+      act1Progress: { ...this.act1Progress },
       settings: { ...this.settings },
     };
   }
@@ -1448,6 +1898,18 @@ export class GameEngine {
         this.damageGoblin(g, dmg, true);
       }
     }
+    if (this.phase === 'act1_playing') {
+      for (const d of this.destructibles) {
+        if (!d.destroyed && Math.hypot(d.pos.x - this.playerPos.x, d.pos.z - this.playerPos.z) <= 4.4) {
+          this.hitDestructible(d);
+        }
+      }
+      for (const sw of this.crystalSwitches) {
+        if (!sw.activated && Math.hypot(sw.pos.x - this.playerPos.x, sw.pos.z - this.playerPos.z) <= 4.6) {
+          this.activateCrystalSwitch(sw);
+        }
+      }
+    }
     if (this.phase === 'prologue_battle' && this.drevonPresent) {
       const dx = this.drevonPos.x - this.playerPos.x;
       const dz = this.drevonPos.z - this.playerPos.z;
@@ -1488,6 +1950,66 @@ export class GameEngine {
     }
   }
 
+  private hitDestructible(d: DestructibleEntity): void {
+    if (d.destroyed) return;
+    d.destroyed = true;
+    this.actorGroup.remove(d.mesh);
+    this.audio.playHit(false);
+    this.trauma = Math.min(1, this.trauma + 0.14);
+    this.spawnParticleBurst(
+      _v2.set(d.pos.x, d.pos.y + 0.6, d.pos.z),
+      14,
+      d.kind === 'crate' ? 0xd8a866 : 0xc77d52,
+      4.8,
+      0.85
+    );
+    this.spawnBrillanoBurst(d.pos.x, d.pos.z, d.dropCount);
+  }
+
+  private activateCrystalSwitch(sw: CrystalSwitchEntity): void {
+    if (sw.activated) return;
+    sw.activated = true;
+    const mat = sw.ref.crystalMesh.material as THREE.MeshStandardMaterial;
+    mat.color.setHex(0x62f2ff);
+    mat.emissive.setHex(0x28c8e8);
+    mat.emissiveIntensity = 1.15;
+    const rMat = sw.ref.ringMesh.material as THREE.MeshBasicMaterial;
+    rMat.color.setHex(0x62f2ff);
+    rMat.opacity = 0.92;
+
+    this.audio.playBrillanoCollect();
+    this.trauma = Math.min(1, this.trauma + 0.22);
+    this.spawnParticleBurst(
+      _v2.set(sw.pos.x, sw.pos.y + 1.8, sw.pos.z),
+      22,
+      0x62f2ff,
+      5.8,
+      1.0
+    );
+    this.spawnBrillanoBurst(sw.pos.x, sw.pos.z, 3);
+
+    const activatedCount = this.crystalSwitches.filter((c) => c.activated).length;
+    this.act1Progress.puzzleSwitchesActivated = Math.max(
+      this.act1Progress.puzzleSwitchesActivated,
+      activatedCount
+    );
+
+    if (this.act1Progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL) {
+      this.revealNadiaClue(true);
+    } else {
+      const remaining = ACT1_PUZZLE_SWITCHES_TOTAL - this.act1Progress.puzzleSwitchesActivated;
+      this.setSubtitle(
+        'ARANEL',
+        `¡Cristal del Eco activado (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL})! Faltan ${remaining} para revelar el rastro de Nadia.`,
+        'cyan',
+        3.6
+      );
+    }
+
+    this.emitHud();
+    this.triggerAutoSave();
+  }
+
   private damageGoblin(g: GoblinEntity, damage: number, heavy: boolean): void {
     if (g.state === 'ko') return;
     g.hp -= damage;
@@ -1513,10 +2035,31 @@ export class GameEngine {
       g.koTimer = 0.48;
       g.rig.telegraphRing.visible = false;
       this.defeatedEnemies++;
-      // Every defeated enemy drops Brillano coins scaled by archetype!
-      this.spawnBrillanoBurst(g.pos.x, g.pos.z, getEnemyBrillanoDropCount(g.variant));
+      // Every defeated enemy drops Brillano coins scaled by archetype (or huge burst for Caudillo Korvak!)
+      const dropCount = g.isBoss ? 12 : getEnemyBrillanoDropCount(g.variant);
+      this.spawnBrillanoBurst(g.pos.x, g.pos.z, dropCount);
+
       if (this.phase === 'act1_playing') {
         this.act1EnemiesDefeated++;
+        if (g.tag === 'tramo1') {
+          this.act1Progress.tramo1EnemiesDefeated++;
+          this.checkAct1Progression(false);
+        } else if (g.tag === 'ambush' || g.tag === 'chief') {
+          const ambushLeft = this.goblins.filter(
+            (other) => other.state !== 'ko' && (other.tag === 'ambush' || other.tag === 'chief')
+          ).length;
+          if (ambushLeft === 0 && !this.act1Progress.ambushDefeated) {
+            this.act1Progress.ambushDefeated = true;
+            this.spawnHighlightedRelic();
+            this.setSubtitle(
+              'ARANEL',
+              '¡Emboscada vencida! ¡El Caudillo Korvak ha caído y ha revelado la Reliquia del Alba junto al Arco del Norte!',
+              'gold',
+              4.8
+            );
+            this.triggerAutoSave();
+          }
+        }
       } else if (this.phase === 'prologue_battle' && this.drevonShieldActive) {
         // Check if this was the final enemy in the current wave -> SHATTER DREVON'S ARCANE SHIELD!
         if (this.getAliveGoblinCount() === 0) {
@@ -1733,20 +2276,8 @@ export class GameEngine {
         this.updateGoblins(dt, time);
         this.updateProjectiles(dt);
         this.updateGameplayCamera(dt);
-        if (
-          this.phase === 'act1_playing' &&
-          isAct1ObjectiveComplete(
-            this.act1BrillanosCollected,
-            this.act1BrillanosTarget,
-            this.act1EnemiesDefeated,
-            this.act1EnemiesTarget
-          )
-        ) {
-          this.phase = 'act1_complete';
-          document.body.dataset.state = 'gameover';
-          document.exitPointerLock?.();
-          this.audio.playBrillanoCollect();
-          this.emitHud();
+        if (this.phase === 'act1_playing') {
+          this.updateAct1World(dt, time);
         }
         break;
       case 'prologue_twist':
@@ -1772,6 +2303,131 @@ export class GameEngine {
     if (this.hudEmitAcc >= 0.125) {
       this.hudEmitAcc = 0;
       this.emitHud();
+    }
+  }
+
+  /** Animates Act I landmarks (Bram's camp, 3 Crystal Switches, Nadia's clue, Reliquia del Alba) & contextual prompts */
+  private updateAct1World(dt: number, time: number): void {
+    // 1. Animate Bram's Campamento campfire & floating beacon
+    if (this.merchantCampRef) {
+      this.merchantCampRef.flameGroup.scale.set(
+        0.92 + Math.sin(time * 13) * 0.12,
+        0.95 + Math.sin(time * 17) * 0.18,
+        0.92 + Math.cos(time * 11) * 0.12
+      );
+      this.merchantCampRef.beaconMesh.rotation.y += dt * 1.8;
+      this.merchantCampRef.beaconMesh.position.y = 2.55 + Math.sin(time * 2.6) * 0.14;
+      this.merchantCampRef.npcGroup.rotation.y =
+        Math.atan2(this.playerPos.x - ACT1_CAMP_POS.x, this.playerPos.z - ACT1_CAMP_POS.z);
+    }
+
+    // 2. Animate Crystal Switch Pillars
+    for (const sw of this.crystalSwitches) {
+      sw.ref.crystalMesh.rotation.y += dt * (sw.activated ? 2.6 : 1.1);
+      sw.ref.crystalMesh.position.y = 1.9 + Math.sin(time * 2.8 + sw.id) * 0.08;
+      sw.ref.ringMesh.rotation.z += dt * (sw.activated ? 2.2 : 0.6);
+    }
+
+    // 3. Animate Nadia's glowing cloak clue beam
+    if (this.nadiaClueMesh) {
+      const beam = this.nadiaClueMesh.getObjectByName('nadiaClueBeam');
+      if (beam) {
+        beam.rotation.y += dt * 1.4;
+        const pulse = 0.85 + Math.sin(time * 4.2) * 0.18;
+        beam.scale.set(pulse, 1, pulse);
+      }
+      const brooch = this.nadiaClueMesh.getObjectByName('nadiaClueBrooch');
+      if (brooch) {
+        brooch.rotation.y += dt * 2.2;
+      }
+    }
+
+    // 4. Animate & collect Highlighted Brillano Relic (Reliquia del Alba)
+    if (this.highlightedRelicMesh) {
+      const cluster = this.highlightedRelicMesh.getObjectByName('relicCluster');
+      if (cluster) {
+        cluster.rotation.y += dt * 2.5;
+        cluster.position.y = 1.45 + Math.sin(time * 3.0) * 0.18;
+      }
+      const halo = this.highlightedRelicMesh.getObjectByName('relicHalo');
+      if (halo) {
+        halo.rotation.z -= dt * 1.9;
+      }
+      const distToRelic = Math.hypot(
+        this.playerPos.x - this.highlightedRelicMesh.position.x,
+        this.playerPos.z - this.highlightedRelicMesh.position.z
+      );
+      if (distToRelic < 2.5 && !this.act1Progress.relicCollected) {
+        this.actorGroup.remove(this.highlightedRelicMesh);
+        this.highlightedRelicMesh = null;
+        this.brillanosCount += 15;
+        this.act1Progress.relicCollected = true;
+        this.spawnParticleBurst(
+          this.playerPos.clone().add(new THREE.Vector3(0, 1.3, 0)),
+          32,
+          0xffe266,
+          7.0,
+          1.2
+        );
+        this.checkAct1Progression(false);
+      }
+    }
+
+    // 5. Contextual proximity prompt (Bram's Camp Shop or Nadia's Clue)
+    let nextPrompt: InteractPromptState | null = null;
+    const distToCamp = Math.hypot(
+      this.playerPos.x - ACT1_CAMP_POS.x,
+      this.playerPos.z - ACT1_CAMP_POS.z
+    );
+    if (distToCamp <= 6.2) {
+      nextPrompt = {
+        id: 'camp_merchant',
+        label: 'Hablar con Bram · Tienda de Brillanos',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+      if (!this.act1Progress.campVisited) {
+        this.act1Progress.campVisited = true;
+        this.setSubtitle(
+          'BRAM',
+          '¡Hola, Aranel! Qué alivio verte en pie. Acércate a mi puesto para invertir tus Brillanos en mejoras antes de cruzar las ruinas.',
+          'emerald',
+          4.8
+        );
+        this.triggerAutoSave();
+      }
+    } else if (this.nadiaClueMesh && !this.act1Progress.nadiaClueFound) {
+      const distToClue = Math.hypot(
+        this.playerPos.x - ACT1_NADIA_CLUE_POS.x,
+        this.playerPos.z - ACT1_NADIA_CLUE_POS.z
+      );
+      if (distToClue <= 1.75) {
+        this.inspectNadiaClue();
+      } else if (distToClue <= 4.0) {
+        nextPrompt = {
+          id: 'nadia_clue',
+          label: 'Examinar rastro de Nadia',
+          hintDesktop: 'Pulsa F',
+          hintTouch: 'Tocar',
+        };
+      }
+    }
+
+    const prevId = this.interactPrompt?.id ?? null;
+    const nextId = nextPrompt?.id ?? null;
+    this.interactPrompt = nextPrompt;
+    if (prevId !== nextId) {
+      this.emitHud();
+    }
+
+    // 6. Trigger Tramo 4 northern ambush if player approaches the Northern Archway in Tramo 4
+    if (
+      this.act1Progress.tramo === 4 &&
+      !this.ambushSpawned &&
+      !this.act1Progress.ambushDefeated &&
+      this.playerPos.z < -23.5
+    ) {
+      this.spawnAct1Ambush();
     }
   }
 
@@ -1952,18 +2608,18 @@ export class GameEngine {
     this.blackFadeOpacity = Math.max(0, 1 - t / 1.4);
 
     if (t < 1.8) {
-      // Lying unconscious on the grass
+      // Lying unconscious on the dawn grass at southern clearing (0, 29)
       this.aranel.bodyGroup.rotation.x = -Math.PI / 2;
       this.aranel.bodyGroup.position.y = 0.25;
-      this.camera.position.set(3.8, 2.2, 12.2);
-      this.camera.lookAt(0, 0.7, 7.2);
+      this.camera.position.set(3.8, 2.4, 34.0);
+      this.camera.lookAt(0, 0.9, 29.0);
     } else if (t < 4.0) {
       if (t - dt < 1.8) {
         this.setSubtitle(
           'ARANEL',
-          '¿Dónde estoy...? Nadia... Drevon se la llevó. ¡Recuperaré los Brillanos y la rescataré!',
+          '¿Dónde estoy...? Nadia... Drevon se la llevó con parte de los Brillanos. ¡Debo recuperarme y encontrar su rastro!',
           'crimson',
-          3.4
+          3.8
         );
       }
       // Smooth articulated wake-up animation: bending knees & pushing heroically upright!
@@ -1978,8 +2634,8 @@ export class GameEngine {
       if (this.aranel.rightKnee) this.aranel.rightKnee.rotation.x = midPush * 0.85;
       this.aranel.leftArm.rotation.x = midPush * -1.05;
       this.aranel.rightArm.rotation.x = midPush * -0.75;
-      this.camera.position.lerp(_camDesired.set(0, 3.6, 15.8), 1 - Math.exp(-2.2 * dt));
-      this.camera.lookAt(0, 1.9 + ease * 0.4, -4.0);
+      this.camera.position.lerp(_camDesired.set(0, 3.8, 36.8), 1 - Math.exp(-2.2 * dt));
+      this.camera.lookAt(0, 1.9 + ease * 0.4, 18.0);
     } else if (t < 5.3) {
       this.aranel.bodyGroup.rotation.set(0, 0, 0);
       this.aranel.bodyGroup.position.y = Math.sin(time * 2) * 0.02;
@@ -1987,10 +2643,10 @@ export class GameEngine {
       this.aranel.rightLeg.rotation.x = 0;
       if (this.aranel.leftKnee) this.aranel.leftKnee.rotation.x = 0;
       if (this.aranel.rightKnee) this.aranel.rightKnee.rotation.x = 0;
-      this.camera.position.lerp(_camDesired.set(0, 3.9, 16.0), 1 - Math.exp(-3.5 * dt));
-      this.camera.lookAt(0, 1.8, -5.0);
+      this.camera.position.lerp(_camDesired.set(0, 4.0, 37.0), 1 - Math.exp(-3.5 * dt));
+      this.camera.lookAt(0, 1.8, 17.0);
     } else {
-      this.setupAct1Gameplay(0, 8);
+      this.setupAct1Gameplay(0, 29, false);
     }
   }
 
@@ -2000,7 +2656,7 @@ export class GameEngine {
     this.specialCooldown = Math.max(0, this.specialCooldown - dt);
     this.playerInvuln = Math.max(0, this.playerInvuln - dt);
     this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
-    this.stamina = Math.min(100, this.stamina + dt * 16);
+    this.stamina = Math.min(100, this.stamina + dt * computeStaminaRegenRate(this.upgrades.agilityLevel));
 
     // Hit flash decay (restores clean cel-shaded 3D materials)
     if (this.playerHitFlash > 0) {
@@ -2029,7 +2685,7 @@ export class GameEngine {
     moveForward -= this.touchInput.moveY; // joystick up is negative Y in screen coords
 
     const inputLen = Math.hypot(moveRight, moveForward);
-    const speed = computeMovementSpeed(8.6, this.isCrouching, this.isLockedOn);
+    const speed = computeMovementSpeed(8.6, this.isCrouching, this.isLockedOn, this.upgrades.agilityLevel);
 
     if (inputLen > 0.08) {
       const clamped = Math.min(1, inputLen);
@@ -2116,7 +2772,7 @@ export class GameEngine {
       this.playerPos.z *= s;
     }
 
-    const groundY = groundHeightAt(this.playerPos.x, this.playerPos.z, this.worldId);
+    const groundY = surfaceHeightAt(this.playerPos.x, this.playerPos.z, this.worldId, this.playerPos.y);
     if (this.playerPos.y <= groundY) {
       if (!this.isGrounded && this.playerVel.y < -3.5) {
         this.landTimer = 0.24;
@@ -2334,6 +2990,23 @@ export class GameEngine {
         if (dot > 0.1 || dist < 1.3) {
           this.attackHitSet.add(g.id);
           this.damageGoblin(g, dmg, heavy);
+        }
+      }
+    }
+
+    if (this.phase === 'act1_playing') {
+      for (const d of this.destructibles) {
+        if (d.destroyed) continue;
+        const dist = Math.hypot(d.pos.x - this.playerPos.x, d.pos.z - this.playerPos.z);
+        if (dist <= 3.1) {
+          this.hitDestructible(d);
+        }
+      }
+      for (const sw of this.crystalSwitches) {
+        if (sw.activated) continue;
+        const dist = Math.hypot(sw.pos.x - this.playerPos.x, sw.pos.z - this.playerPos.z);
+        if (dist <= 3.3 && Math.abs(sw.pos.y - this.playerPos.y) <= 2.4) {
+          this.activateCrystalSwitch(sw);
         }
       }
     }
@@ -2699,6 +3372,24 @@ export class GameEngine {
             break;
           }
         }
+        if (!hit && this.phase === 'act1_playing') {
+          for (const d of this.destructibles) {
+            if (!d.destroyed && Math.hypot(d.pos.x - p.pos.x, d.pos.z - p.pos.z) < 1.35) {
+              this.hitDestructible(d);
+              hit = true;
+              break;
+            }
+          }
+          if (!hit) {
+            for (const sw of this.crystalSwitches) {
+              if (!sw.activated && Math.hypot(sw.pos.x - p.pos.x, sw.pos.z - p.pos.z) < 1.5) {
+                this.activateCrystalSwitch(sw);
+                hit = true;
+                break;
+              }
+            }
+          }
+        }
         if (!hit && this.phase === 'prologue_battle' && this.drevonPresent) {
           if (Math.hypot(this.drevonPos.x - p.pos.x, this.drevonPos.z - p.pos.z) < 2.2) {
             this.damageDrevon(p.damage);
@@ -2738,7 +3429,7 @@ export class GameEngine {
           const pull = (1 - dist / 4.2) * 11.5 * dt;
           b.pos.x += (dx / dist) * pull;
           b.pos.z += (dz / dist) * pull;
-          b.pos.y = groundHeightAt(b.pos.x, b.pos.z, this.worldId);
+          b.pos.y = surfaceHeightAt(b.pos.x, b.pos.z, this.worldId, b.pos.y + 0.6);
           b.mesh.position.copy(b.pos);
         }
         if (dist < 1.65) {
@@ -2748,6 +3439,10 @@ export class GameEngine {
           this.brillanosCount++;
           if (this.phase === 'act1_playing') {
             this.act1BrillanosCollected++;
+            if (this.act1Progress.tramo === 1) {
+              this.act1Progress.tramo1BrillanosCollected++;
+            }
+            this.checkAct1Progression(false);
           }
           // Subtle vitality spark on coin pickup
           this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 4);
@@ -2852,6 +3547,10 @@ export class GameEngine {
       this.castStaffBolt();
     } else if (e.code === 'KeyE') {
       this.castWhirlwindSpecial();
+    } else if (e.code === 'KeyF') {
+      this.interactWithWorld();
+    } else if (e.code === 'KeyQ') {
+      this.useElixir();
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       this.isLockedOn = !this.isLockedOn;
       this.emitHud();
@@ -2935,6 +3634,18 @@ export class GameEngine {
     let objectiveTitle = '';
     let objectiveDetail = '';
     const waveLeft = this.getAliveGoblinCount();
+    const tramoMeta = ACT1_TRAMO_META[this.act1Progress.tramo];
+
+    // Check if Caudillo Korvak (Tramo 4 mini-boss) is active
+    const chiefGoblin =
+      this.phase === 'act1_playing'
+        ? this.goblins.find((g) => g.isBoss && g.state !== 'ko') ?? null
+        : null;
+    const ambushRemaining =
+      this.phase === 'act1_playing'
+        ? this.goblins.filter((g) => g.state !== 'ko' && (g.tag === 'ambush' || g.tag === 'chief')).length
+        : 0;
+
     if (this.phase === 'prologue_intro') {
       objectiveTitle = 'Prólogo · El Asalto al Santuario';
       objectiveDetail = 'Drevon ataca el altar del Santuario';
@@ -2947,11 +3658,31 @@ export class GameEngine {
       objectiveTitle = 'Prólogo · El Secuestro de Nadia';
       objectiveDetail = '¡Drevon escapa hacia las Tierras Fracturadas!';
     } else if (this.phase === 'act1_wakeup') {
-      objectiveTitle = 'Acto I · El Claro del Alba';
-      objectiveDetail = 'Despiertas en el Valle de los Ecos...';
+      objectiveTitle = 'Acto I · Tramo 1/4 · Despertar';
+      objectiveDetail = 'Despiertas en el Claro del Alba...';
     } else if (this.phase === 'act1_playing' || this.phase === 'act1_complete') {
-      objectiveTitle = 'Acto I · El Despertar del Claro del Alba';
-      objectiveDetail = `Monedas Brillano ${this.act1BrillanosCollected}/${this.act1BrillanosTarget} · Enemigos ${this.act1EnemiesDefeated}/${this.act1EnemiesTarget}`;
+      objectiveTitle = `Acto I · Tramo ${this.act1Progress.tramo}/4 · ${tramoMeta.shortTitle}`;
+      if (this.act1Progress.tramo === 1) {
+        const eDone = Math.min(ACT1_TRAMO1_ENEMIES_TARGET, this.act1Progress.tramo1EnemiesDefeated);
+        const bDone = Math.min(ACT1_TRAMO1_BRILLANOS_TARGET, this.act1Progress.tramo1BrillanosCollected);
+        objectiveDetail = `Despeja duendecillos (${eDone}/${ACT1_TRAMO1_ENEMIES_TARGET}) y recoge Brillanos (${bDone}/${ACT1_TRAMO1_BRILLANOS_TARGET})`;
+      } else if (this.act1Progress.tramo === 2) {
+        objectiveDetail = 'Visita el Campamento del Alba al oeste y compra 1 mejora con Bram';
+      } else if (this.act1Progress.tramo === 3) {
+        if (this.act1Progress.puzzleSwitchesActivated < ACT1_PUZZLE_SWITCHES_TOTAL) {
+          objectiveDetail = `Activa los Cristales del Eco (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL}) en las plataformas`;
+        } else {
+          objectiveDetail = 'Examina el rastro luminoso de Nadia en el altar central';
+        }
+      } else if (!this.act1Progress.ambushDefeated) {
+        objectiveDetail = this.ambushSpawned
+          ? `Vence la emboscada del Arco del Norte (${ambushRemaining} enemigos restantes)`
+          : 'Avanza al Arco del Norte siguiendo el rastro de Nadia';
+      } else if (!this.act1Progress.relicCollected) {
+        objectiveDetail = 'Recoge el Brillano Destacado (Reliquia del Alba) junto al Arco del Norte';
+      } else {
+        objectiveDetail = '¡Hora 1 completada! Siguiente paso: Mazmorras de Piedra Viva';
+      }
     }
 
     this.onHudUpdate({
@@ -2962,12 +3693,16 @@ export class GameEngine {
       playerMaxHp: this.playerMaxHp,
       stamina: Math.round(this.stamina),
       brillanos: this.brillanosCount,
+      elixirs: this.elixirsCount,
       upgrades: { ...this.upgrades },
       act1BrillanosTarget: this.act1BrillanosTarget,
       act1BrillanosCollected: this.act1BrillanosCollected,
       defeatedEnemies: this.defeatedEnemies,
       act1EnemiesTarget: this.act1EnemiesTarget,
       act1EnemiesDefeated: this.act1EnemiesDefeated,
+      act1Tramo: this.act1Progress.tramo,
+      act1TramoLabel: `Tramo ${this.act1Progress.tramo}/4 · ${tramoMeta.timeBracket}`,
+      act1Progress: { ...this.act1Progress },
       isCrouching: this.isCrouching,
       isLockedOn: this.isLockedOn,
       activeWeapon: this.activeWeapon,
@@ -2979,9 +3714,16 @@ export class GameEngine {
       waveEnemiesRemaining: waveLeft,
       waveEnemiesTotal: this.waveEnemiesTotal,
       showBossBar: this.phase === 'prologue_battle' && this.drevonPresent,
+      bossName: chiefGoblin ? 'CAUDILLO KORVAK' : '',
+      bossHp: chiefGoblin ? Math.max(0, Math.round(chiefGoblin.hp)) : 0,
+      bossMaxHp: chiefGoblin ? chiefGoblin.maxHp : 1,
+      showMiniBossBar: Boolean(chiefGoblin),
       nadiaPresent: this.nadiaPresent,
+      interactPrompt: this.interactPrompt ? { ...this.interactPrompt } : null,
       objectiveTitle,
       objectiveDetail,
+      nextChapterHint:
+        'Siguiente etapa: Cruzar el Paso de los Ecos hacia las Mazmorras de Piedra Viva para continuar el rescate de Nadia.',
       subtitle: this.settings.subtitlesEnabled ? this.subtitle : null,
       blackFadeOpacity: this.blackFadeOpacity,
       narrativeOverlayText: this.narrativeOverlayText,

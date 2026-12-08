@@ -13,6 +13,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
 import {
+  DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
@@ -26,6 +27,7 @@ import {
   shouldShowTouchControls,
 } from './game/rules';
 import type {
+  Act1Tramo,
   ActionButtonName,
   BrillanoShopItemId,
   DeviceKind,
@@ -43,12 +45,16 @@ const INITIAL_HUD: HudSnapshot = {
   playerMaxHp: 100,
   stamina: 100,
   brillanos: 0,
+  elixirs: 0,
   upgrades: { ...DEFAULT_UPGRADES },
-  act1BrillanosTarget: 5,
+  act1BrillanosTarget: 4,
   act1BrillanosCollected: 0,
   defeatedEnemies: 0,
-  act1EnemiesTarget: 4,
+  act1EnemiesTarget: 3,
   act1EnemiesDefeated: 0,
+  act1Tramo: 1,
+  act1TramoLabel: 'Tramo 1/4 · 0:00–0:15',
+  act1Progress: { ...DEFAULT_ACT1_PROGRESS },
   isCrouching: false,
   isLockedOn: false,
   activeWeapon: 'sword',
@@ -60,9 +66,15 @@ const INITIAL_HUD: HudSnapshot = {
   waveEnemiesRemaining: 3,
   waveEnemiesTotal: 3,
   showBossBar: false,
+  bossName: '',
+  bossHp: 0,
+  bossMaxHp: 1,
+  showMiniBossBar: false,
   nadiaPresent: true,
+  interactPrompt: null,
   objectiveTitle: '',
   objectiveDetail: '',
+  nextChapterHint: '',
   subtitle: null,
   blackFadeOpacity: 0,
   narrativeOverlayText: '',
@@ -152,15 +164,25 @@ export default function App() {
       (snapshot) => {
         setHud(snapshot);
       },
-      handleAutoSave
+      handleAutoSave,
+      () => {
+        setShopOpen(true);
+        engineRef.current?.setPaused(true);
+      }
     );
     engineRef.current = engine;
     engine.setOrientationBlocked(!isLandscapeOrientation(window.innerWidth, window.innerHeight));
 
-    // Support ?autostart=1 for immediate gameplay entry
+    // Support ?autostart=1 (Prologue) and ?autostart=act1 / act1_tramo2..4 (Act I First Hour)
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
+    const auto = params.get('autostart');
+    if (auto === '1') {
       engine.startNewGame(true);
+    } else if (auto === 'act1' || auto === 'act1_tramo1') {
+      engine.startAct1Direct(1);
+    } else if (auto === 'act1_tramo2' || auto === 'act1_tramo3' || auto === 'act1_tramo4') {
+      const tramoNum = Number(auto.slice(-1)) as Act1Tramo;
+      engine.startAct1Direct(tramoNum);
     }
 
     const flushSaveOnExit = () => {
@@ -185,7 +207,7 @@ export default function App() {
     };
   }, []);
 
-  // Hotkey 'B' toggles the Brillano Bazar cleanly during active gameplay
+  // Hotkey 'B' toggles the Brillano Bazar; 'Escape' or 'KeyC' (Círculo) closes it cleanly
   useEffect(() => {
     const onShopKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -195,13 +217,15 @@ export default function App() {
           engineRef.current?.setPaused(next);
           return next;
         });
-      } else if (e.code === 'Escape' && shopOpen) {
+      } else if ((e.code === 'Escape' || e.code === 'KeyC') && shopOpen) {
+        e.preventDefault();
+        e.stopPropagation();
         setShopOpen(false);
         engineRef.current?.setPaused(false);
       }
     };
-    window.addEventListener('keydown', onShopKey);
-    return () => window.removeEventListener('keydown', onShopKey);
+    window.addEventListener('keydown', onShopKey, true);
+    return () => window.removeEventListener('keydown', onShopKey, true);
   }, [hud.phase, shopOpen]);
 
   const handleChangeSettings = useCallback((next: GameSettings) => {
@@ -356,6 +380,8 @@ export default function App() {
         onToggleMusic={handleToggleMusic}
         onSkipCinematic={handleSkipCinematic}
         onOpenShop={handleOpenShop}
+        onInteract={() => engineRef.current?.interactWithWorld()}
+        onUseElixir={() => engineRef.current?.useElixir()}
       />
 
       {/* Adaptive Mobile / iPad Landscape Touch Controls */}
@@ -364,6 +390,8 @@ export default function App() {
         deviceKind={deviceKind}
         isCrouching={hud.isCrouching}
         isLockedOn={hud.isLockedOn}
+        interactPrompt={hud.interactPrompt}
+        elixirs={hud.elixirs}
         onJoystickChange={handleTouchJoystick}
         onAction={handleTouchAction}
         onOpenOptions={() => engineRef.current?.setPaused(true)}

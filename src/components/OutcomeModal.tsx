@@ -37,14 +37,20 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             isVictory ? 'text-[#ffe082]' : 'text-[#ff7b7b]'
           }`}
         >
-          {isVictory ? 'ACTO I COMPLETADO' : 'HAS CAÍDO EN COMBATE'}
+          {isVictory ? 'ACTO I · HORA 1 COMPLETADA' : 'HAS CAÍDO EN COMBATE'}
         </h2>
 
         <p className="mt-2 text-sm text-[#d6cebf] leading-relaxed">
           {isVictory
-            ? 'Has recuperado los primeros Brillanos del Claro del Alba y abierto el rastro hacia las Mazmorras de Piedra Viva para rescatar a Nadia.'
+            ? 'Has vencido al Caudillo Korvak, recuperado la Reliquia del Alba y asegurado tu progreso automáticamente.'
             : 'Los siervos de Drevon te han superado. Levántate de nuevo y defiende los Brillanos.'}
         </p>
+
+        {isVictory && hud.nextChapterHint && (
+          <div className="mt-3 rounded-lg border border-[#62f2ff]/35 bg-[#101c2c]/90 px-3.5 py-2.5 text-xs leading-relaxed text-[#aeeeff]">
+            {hud.nextChapterHint}
+          </div>
+        )}
 
         <div className="mt-5 grid grid-cols-3 gap-2.5 border-y border-[#e7c572]/20 py-4">
           <div>

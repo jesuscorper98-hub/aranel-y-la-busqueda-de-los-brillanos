@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACT1_PLATFORMS,
+  ACT1_PUZZLE_SWITCHES_TOTAL,
+  ACT1_TRAMO1_BRILLANOS_TARGET,
+  ACT1_TRAMO1_ENEMIES_TARGET,
   CAMPAIGN_ACTS,
+  DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
@@ -12,8 +17,10 @@ import {
   computeExposureFromBrightness,
   computeJoystickVector,
   computeMovementSpeed,
+  computeStaminaRegenRate,
   createInitialNewGameSave,
   detectDeviceProfile,
+  evaluateAct1Tramo,
   getEnemyBrillanoDropCount,
   getShopItemCurrentCost,
   groundHeightAt,
@@ -27,6 +34,7 @@ import {
   serializeSaveData,
   shouldShowTouchControls,
   shouldTriggerPrologueTwist,
+  surfaceHeightAt,
 } from './rules';
 
 test('orientation detection requires landscape width >= height', () => {
@@ -147,15 +155,28 @@ test('Brillanos act as currency: enemy drops scale and shop purchases deduct coi
   assert.equal(fullHpRes.ok, false);
   assert.equal(fullHpRes.reason, 'full_health');
 
-  // Buy sword upgrade (22 Brillanos -> swordLevel 2, leaves 8 Brillanos)
+  // Buy sword upgrade (20 Brillanos -> swordLevel 2, leaves 10 Brillanos)
   const swordRes = resolveBrillanoPurchase(potionRes.nextState, 'sword');
   assert.equal(swordRes.ok, true);
   assert.equal(swordRes.nextState.upgrades.swordLevel, 2);
-  assert.equal(swordRes.nextState.brillanos, 8);
-  assert.ok(getShopItemCurrentCost('sword', swordRes.nextState.upgrades) > 22);
+  assert.equal(swordRes.nextState.brillanos, 10);
+  assert.ok(getShopItemCurrentCost('sword', swordRes.nextState.upgrades) > 20);
+
+  // Buy agility boots & portable elixir with sufficient funds
+  const agilityRes = resolveBrillanoPurchase({ ...swordRes.nextState, brillanos: 40, elixirs: 0 }, 'agility');
+  assert.equal(agilityRes.ok, true);
+  assert.equal(agilityRes.nextState.upgrades.agilityLevel, 2);
+  assert.equal(agilityRes.nextState.brillanos, 22);
+  assert.ok(computeMovementSpeed(8, false, false, 2) > computeMovementSpeed(8, false, false, 1));
+  assert.ok(computeStaminaRegenRate(2) > computeStaminaRegenRate(1));
+
+  const elixirRes = resolveBrillanoPurchase(agilityRes.nextState, 'elixir');
+  assert.equal(elixirRes.ok, true);
+  assert.equal(elixirRes.nextState.elixirs, 1);
+  assert.equal(elixirRes.nextState.brillanos, 8);
 
   // Insufficient funds rejected cleanly
-  const brokeRes = resolveBrillanoPurchase(swordRes.nextState, 'vitality');
+  const brokeRes = resolveBrillanoPurchase(elixirRes.nextState, 'vitality');
   assert.equal(brokeRes.ok, false);
   assert.equal(brokeRes.reason, 'insufficient_funds');
 });
@@ -166,7 +187,45 @@ test('Act I completion and 7-Act campaign structure validate properly', () => {
   assert.equal(isAct1ObjectiveComplete(5, 5, 4, 4), true);
 });
 
-test('save serialization round-trips valid data including upgrades and drevonPhase', () => {
+test('Act I First-Hour 4-tramo progression and elevated walkable platforms resolve deterministically', () => {
+  const step1 = ACT1_PLATFORMS[0];
+  const groundY = groundHeightAt(step1.x, step1.z, 'alba');
+  const platY = surfaceHeightAt(step1.x, step1.z, 'alba', groundY + step1.topY + 0.5);
+  assert.ok(platY > groundY + 1.0);
+
+  let prog = { ...DEFAULT_ACT1_PROGRESS };
+  assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
+
+  // Complete Tramo 1 -> advances to Tramo 2
+  prog = {
+    ...prog,
+    tramo1EnemiesDefeated: ACT1_TRAMO1_ENEMIES_TARGET,
+    tramo1BrillanosCollected: ACT1_TRAMO1_BRILLANOS_TARGET,
+  };
+  const r1 = evaluateAct1Tramo(prog);
+  assert.equal(r1.nextTramo, 2);
+  assert.equal(r1.advanced, true);
+  prog.tramo = r1.nextTramo;
+
+  // Visit camp & purchase upgrade -> advances to Tramo 3
+  prog = { ...prog, campVisited: true, shopPurchasedInCamp: true };
+  const r2 = evaluateAct1Tramo(prog);
+  assert.equal(r2.nextTramo, 3);
+  prog.tramo = r2.nextTramo;
+
+  // Activate all 3 crystal switches + inspect Nadia's clue -> advances to Tramo 4
+  prog = { ...prog, puzzleSwitchesActivated: ACT1_PUZZLE_SWITCHES_TOTAL, nadiaClueFound: true };
+  const r3 = evaluateAct1Tramo(prog);
+  assert.equal(r3.nextTramo, 4);
+  prog.tramo = r3.nextTramo;
+
+  // Defeat northern ambush & collect Highlighted Brillano Relic -> Hour 1 complete!
+  prog = { ...prog, ambushDefeated: true, relicCollected: true };
+  const r4 = evaluateAct1Tramo(prog);
+  assert.equal(r4.hour1Complete, true);
+});
+
+test('save serialization round-trips valid data including upgrades, elixirs, act1Progress and drevonPhase', () => {
   const payload = serializeSaveData({
     version: 1,
     savedAt: '2026-12-08T10:00:00.000Z',
@@ -175,21 +234,38 @@ test('save serialization round-trips valid data including upgrades and drevonPha
     actNumber: 1,
     actTitle: 'Acto I: El Claro del Alba',
     brillanos: 27,
+    elixirs: 2,
     playerHp: 110,
     playerMaxHp: 120,
     defeatedEnemies: 15,
     playerPos: { x: 3.5, z: -4.2 },
-    upgrades: { swordLevel: 2, staffLevel: 3, vitalityLevel: 2 },
+    upgrades: { swordLevel: 2, staffLevel: 3, vitalityLevel: 2, agilityLevel: 2 },
     drevonPhase: 3,
+    act1Progress: {
+      tramo: 3,
+      tramo1EnemiesDefeated: 3,
+      tramo1BrillanosCollected: 4,
+      campVisited: true,
+      shopPurchasedInCamp: true,
+      puzzleSwitchesActivated: 2,
+      nadiaClueFound: false,
+      ambushDefeated: false,
+      relicCollected: false,
+    },
     settings: { ...DEFAULT_SETTINGS, brightness: 1.4, musicEnabled: false },
   });
 
   const parsed = parseSaveData(payload);
   assert.ok(parsed);
   assert.equal(parsed.brillanos, 27);
+  assert.equal(parsed.elixirs, 2);
   assert.equal(parsed.playerMaxHp, 120);
   assert.equal(parsed.upgrades?.swordLevel, 2);
   assert.equal(parsed.upgrades?.staffLevel, 3);
+  assert.equal(parsed.upgrades?.agilityLevel, 2);
+  assert.equal(parsed.act1Progress?.tramo, 3);
+  assert.equal(parsed.act1Progress?.puzzleSwitchesActivated, 2);
+  assert.equal(parsed.act1Progress?.campVisited, true);
   assert.equal(parsed.drevonPhase, 3);
   assert.equal(parsed.worldId, 'alba');
   assert.equal(parsed.settings.brightness, 1.4);

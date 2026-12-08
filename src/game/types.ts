@@ -13,6 +13,8 @@ export type WorldId = 'sanctuary' | 'alba';
 
 export type DeviceKind = 'desktop' | 'tablet' | 'mobile';
 
+export type Act1Tramo = 1 | 2 | 3 | 4;
+
 export interface GameSettings {
   brightness: number; // 0.6 to 1.8, default 1.05
   musicEnabled: boolean;
@@ -21,18 +23,19 @@ export interface GameSettings {
 }
 
 export interface SubtitleState {
-  speaker: 'ARANEL' | 'NADIA' | 'DREVON' | 'NARRADOR' | '';
+  speaker: 'ARANEL' | 'NADIA' | 'DREVON' | 'BRAM' | 'NARRADOR' | '';
   text: string;
-  accent?: 'crimson' | 'cyan' | 'violet' | 'gold';
+  accent?: 'crimson' | 'cyan' | 'violet' | 'gold' | 'emerald';
 }
 
 export interface PlayerUpgrades {
   swordLevel: number; // 1..3
   staffLevel: number; // 1..3
   vitalityLevel: number; // 1..3
+  agilityLevel: number; // 1..3 (speed & stamina regen)
 }
 
-export type BrillanoShopItemId = 'potion' | 'sword' | 'staff' | 'vitality';
+export type BrillanoShopItemId = 'potion' | 'elixir' | 'sword' | 'staff' | 'vitality' | 'agility';
 
 export interface BrillanoShopItem {
   id: BrillanoShopItemId;
@@ -40,6 +43,19 @@ export interface BrillanoShopItem {
   description: string;
   cost: number;
   maxLevel?: number;
+  category: 'consumable' | 'upgrade';
+}
+
+export interface Act1ProgressData {
+  tramo: Act1Tramo;
+  tramo1EnemiesDefeated: number;
+  tramo1BrillanosCollected: number;
+  campVisited: boolean;
+  shopPurchasedInCamp: boolean;
+  puzzleSwitchesActivated: number; // 0..3
+  nadiaClueFound: boolean;
+  ambushDefeated: boolean;
+  relicCollected: boolean;
 }
 
 export interface SaveData {
@@ -50,12 +66,14 @@ export interface SaveData {
   actNumber: number;
   actTitle: string;
   brillanos: number;
+  elixirs?: number;
   playerHp: number;
   playerMaxHp: number;
   defeatedEnemies: number;
   playerPos: { x: number; z: number };
   upgrades?: PlayerUpgrades;
   drevonPhase?: number;
+  act1Progress?: Act1ProgressData;
   settings: GameSettings;
 }
 
@@ -68,6 +86,13 @@ export interface CampaignActInfo {
   playable: boolean;
 }
 
+export interface InteractPromptState {
+  id: 'camp_merchant' | 'nadia_clue' | 'northern_gate';
+  label: string;
+  hintDesktop: string;
+  hintTouch: string;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   worldId: WorldId;
@@ -76,7 +101,11 @@ export interface HudSnapshot {
   playerMaxHp: number;
   stamina: number;
   brillanos: number;
+  elixirs: number;
   upgrades: PlayerUpgrades;
+  act1Tramo: Act1Tramo;
+  act1TramoLabel: string;
+  act1Progress: Act1ProgressData;
   act1BrillanosTarget: number;
   act1BrillanosCollected: number;
   defeatedEnemies: number;
@@ -93,9 +122,15 @@ export interface HudSnapshot {
   waveEnemiesRemaining: number;
   waveEnemiesTotal: number;
   showBossBar: boolean;
+  bossName: string;
+  bossHp: number;
+  bossMaxHp: number;
+  showMiniBossBar: boolean;
   nadiaPresent: boolean;
+  interactPrompt: InteractPromptState | null;
   objectiveTitle: string;
   objectiveDetail: string;
+  nextChapterHint: string;
   subtitle: SubtitleState | null;
   blackFadeOpacity: number;
   narrativeOverlayText: string;
@@ -117,4 +152,6 @@ export type ActionButtonName =
   | 'jump' // X
   | 'crouch' // Circle
   | 'special' // Triangle
-  | 'focus'; // ZL
+  | 'focus' // ZL
+  | 'interact'
+  | 'useElixir';

@@ -2343,3 +2343,336 @@ export function createBotw3dWorldBackdrop(
 
   return { group, clouds };
 }
+
+export interface MerchantCampRef {
+  group: THREE.Group;
+  flameGroup: THREE.Group;
+  beaconMesh: THREE.Mesh;
+  npcGroup: THREE.Group;
+}
+
+/**
+ * ACT I TRAMO 2: Campamento de Bram el Mercader (hoguera, tienda, puesto de Brillanos y NPC mercader)
+ */
+export function createMerchantCamp(textures: ProceduralTextures): MerchantCampRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(4.8, textures, 0.42));
+
+  const woodMat = makeToonMat(textures, { color: 0x6b472b, map: textures.barkMap });
+  const clothMat = makeToonMat(textures, { color: 0x2f6b56 });
+  const trimGoldMat = new THREE.MeshStandardMaterial({ color: 0xebc25c, roughness: 0.3, metalness: 0.72 });
+  const stoneMat = makeToonMat(textures, { color: 0x9fa8a0, map: textures.stoneMap });
+  const cloakMat = makeToonMat(textures, { color: 0x26546e });
+  const skinMat = makeToonMat(textures, { color: 0xefc29c });
+  const beardMat = makeToonMat(textures, { color: 0xd9d2c4 });
+
+  // 1. Timber-frame merchant awning & supply stall
+  for (const [px, pz] of [
+    [-2.4, -1.5],
+    [2.4, -1.5],
+    [-2.4, 1.3],
+    [2.4, 1.3],
+  ]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.1, 10), woodMat);
+    post.position.set(px, 1.55, pz);
+    post.castShadow = true;
+    group.add(post);
+  }
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.24, 3.4), clothMat);
+  roof.position.set(0, 3.15, -0.1);
+  roof.rotation.x = 0.14;
+  roof.castShadow = true;
+  group.add(roof);
+
+  const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.12, 0.14), trimGoldMat);
+  goldTrim.position.set(0, 2.94, 1.58);
+  group.add(goldTrim);
+
+  // Counter desk with display Brillano gems
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 0.95), woodMat);
+  counter.position.set(0, 0.52, 0.8);
+  counter.castShadow = true;
+  counter.receiveShadow = true;
+  group.add(counter);
+
+  for (let i = -1; i <= 1; i++) {
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.18, 0),
+      new THREE.MeshStandardMaterial({
+        color: i === 0 ? 0x5ef0ff : 0xffd257,
+        emissive: i === 0 ? 0x16a8ff : 0xff9b1a,
+        emissiveIntensity: 1.4,
+        roughness: 0.18,
+      })
+    );
+    gem.position.set(i * 0.72, 1.24, 0.8);
+    group.add(gem);
+  }
+
+  // 2. Campfire stone ring + warm flickering flames
+  const fireX = 3.2;
+  const fireZ = 2.1;
+  for (let s = 0; s < 8; s++) {
+    const a = (s / 8) * Math.PI * 2;
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 1), stoneMat);
+    rock.scale.set(1.1, 0.65, 1.0);
+    rock.position.set(fireX + Math.cos(a) * 0.78, 0.14, fireZ + Math.sin(a) * 0.78);
+    group.add(rock);
+  }
+  const log1 = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 1.1, 8), woodMat);
+  log1.rotation.z = Math.PI / 2;
+  log1.rotation.y = 0.4;
+  log1.position.set(fireX, 0.14, fireZ);
+  group.add(log1);
+  const log2 = log1.clone();
+  log2.rotation.y = -0.7;
+  group.add(log2);
+
+  const flameGroup = new THREE.Group();
+  flameGroup.position.set(fireX, 0.25, fireZ);
+  const outerFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.42, 1.05, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff8024, transparent: true, opacity: 0.86 })
+  );
+  outerFlame.position.y = 0.45;
+  const innerFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.22, 0.68, 7),
+    new THREE.MeshBasicMaterial({ color: 0xffe678 })
+  );
+  innerFlame.position.y = 0.34;
+  flameGroup.add(outerFlame, innerFlame);
+  group.add(flameGroup);
+
+  const campLight = new THREE.PointLight(0xffaa44, 14, 16, 1.8);
+  campLight.position.set(fireX, 1.6, fireZ);
+  group.add(campLight);
+
+  // 3. Bram el Mercader (friendly cel-shaded 3D traveler NPC behind counter)
+  const npcGroup = new THREE.Group();
+  npcGroup.position.set(0, 0, -0.2);
+  const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.46, 1.25, 16), cloakMat);
+  robe.position.y = 0.68;
+  robe.castShadow = true;
+  npcGroup.add(robe);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 18, 14), skinMat);
+  head.position.y = 1.54;
+  npcGroup.add(head);
+
+  const beard = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.34, 10), beardMat);
+  beard.rotation.x = Math.PI;
+  beard.position.set(0, 1.35, 0.16);
+  npcGroup.add(beard);
+
+  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 0.06, 16), woodMat);
+  hatBrim.position.y = 1.72;
+  npcGroup.add(hatBrim);
+  const hatTop = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.46, 12), cloakMat);
+  hatTop.position.set(0, 1.94, -0.04);
+  hatTop.rotation.x = -0.18;
+  npcGroup.add(hatTop);
+
+  // Floating golden shop marker crystal above Bram
+  const beaconMesh = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.22, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffe066 })
+  );
+  beaconMesh.position.set(0, 2.75, 0);
+  npcGroup.add(beaconMesh);
+  group.add(npcGroup);
+
+  return { group, flameGroup, beaconMesh, npcGroup };
+}
+
+/** Walkable elevated carved stone ruin platform for Act I Tramo 3 traversal */
+export function createStonePlatform(
+  textures: ProceduralTextures,
+  width: number,
+  depth: number,
+  topY: number
+): THREE.Group {
+  const group = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0xd2c9b4,
+    map: textures.stoneMap,
+    bumpMap: textures.stoneBumpMap,
+    bumpScale: 0.08,
+    roughness: 0.86,
+  });
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0x5eeeff });
+
+  const bodyH = topY + 1.4;
+  const pillar = new THREE.Mesh(new THREE.BoxGeometry(width - 0.32, bodyH, depth - 0.32), stoneMat);
+  pillar.position.y = topY - bodyH * 0.5 - 0.16;
+  pillar.castShadow = true;
+  pillar.receiveShadow = true;
+  group.add(pillar);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(width, 0.34, depth), stoneMat);
+  cap.position.y = topY - 0.17;
+  cap.castShadow = true;
+  cap.receiveShadow = true;
+  group.add(cap);
+
+  const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.06, depth + 0.04), trimMat);
+  runeStrip.position.y = topY - 0.36;
+  group.add(runeStrip);
+
+  return group;
+}
+
+/** Destructible wooden crate or ancient clay urn hiding Brillanos */
+export function createDestructibleProp(
+  textures: ProceduralTextures,
+  kind: 'crate' | 'urn'
+): THREE.Group {
+  const group = new THREE.Group();
+  group.add(createContactShadow(0.72, textures, 0.52));
+
+  if (kind === 'crate') {
+    const woodMat = makeToonMat(textures, { color: 0x8f5e34, map: textures.barkMap });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xe6be5c, roughness: 0.35, metalness: 0.72 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.02, 1.02), woodMat);
+    box.position.y = 0.52;
+    box.castShadow = true;
+    box.receiveShadow = true;
+    group.add(box);
+
+    const band1 = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.12, 1.08), bandMat);
+    band1.position.y = 0.28;
+    const band2 = band1.clone();
+    band2.position.y = 0.78;
+    group.add(band1, band2);
+  } else {
+    const clayMat = makeToonMat(textures, { color: 0xa86b42, map: textures.stoneMap });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0x62f2ff });
+    const profile = [
+      new THREE.Vector2(0.01, 0),
+      new THREE.Vector2(0.32, 0.06),
+      new THREE.Vector2(0.48, 0.45),
+      new THREE.Vector2(0.42, 0.85),
+      new THREE.Vector2(0.24, 1.04),
+      new THREE.Vector2(0.32, 1.18),
+    ];
+    const urn = new THREE.Mesh(new THREE.LatheGeometry(profile, 16), clayMat);
+    urn.castShadow = true;
+    group.add(urn);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 8, 20), glowMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.56;
+    group.add(ring);
+  }
+
+  return group;
+}
+
+export interface CrystalSwitchRef {
+  group: THREE.Group;
+  crystalMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  crystalMat: THREE.MeshStandardMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+/** Interactive Crystal Switch Pillar for Act I Tramo 3 Echo Puzzle */
+export function createCrystalSwitchPillar(textures: ProceduralTextures): CrystalSwitchRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(0.95, textures, 0.55));
+
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0xbcb8ac,
+    map: textures.stoneMap,
+    roughness: 0.85,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.62, 1.35, 14), stoneMat);
+  base.position.y = 0.675;
+  base.castShadow = true;
+  group.add(base);
+
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0xff9a3c,
+    emissive: 0xcc5210,
+    emissiveIntensity: 1.1,
+    roughness: 0.16,
+    metalness: 0.25,
+  });
+  const crystalMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), crystalMat);
+  crystalMesh.scale.set(0.82, 1.35, 0.82);
+  crystalMesh.position.y = 2.02;
+  crystalMesh.castShadow = true;
+  group.add(crystalMesh);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffb854,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.035, 8, 24), ringMat);
+  ringMesh.rotation.x = Math.PI / 2;
+  ringMesh.position.y = 1.98;
+  group.add(ringMesh);
+
+  return { group, crystalMesh, ringMesh, crystalMat, ringMat };
+}
+
+/** Tramo 3 Reward: Torn piece of Nadia's cloak glowing with cyan runic dust */
+export function createNadiaClueMesh(textures: ProceduralTextures): THREE.Group {
+  const group = new THREE.Group();
+  const cloakMat = makeToonMat(textures, { color: 0x262430, side: THREE.DoubleSide });
+  const broochMat = new THREE.MeshStandardMaterial({ color: 0xe2b858, roughness: 0.28, metalness: 0.82 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x5ef0ff, transparent: true, opacity: 0.75 });
+
+  // Carved low stone marker
+  const plinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.74, 0.42, 16),
+    new THREE.MeshStandardMaterial({ color: 0xc8c0ae, map: textures.stoneMap, roughness: 0.86 })
+  );
+  plinth.position.y = 0.21;
+  group.add(plinth);
+
+  // Draped torn cloak cloth + Nadia's bronze-cyan brooch
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.78, 4, 4), cloakMat);
+  cloth.rotation.set(-0.62, 0.35, 0.18);
+  cloth.position.set(0, 0.74, 0);
+  group.add(cloth);
+
+  const brooch = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 14), broochMat);
+  brooch.rotation.x = Math.PI / 2;
+  brooch.position.set(0, 0.92, 0.14);
+  group.add(brooch);
+
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.28, 3.8, 12, 1, true), glowMat);
+  beacon.position.y = 2.0;
+  beacon.name = 'clueBeam';
+  group.add(beacon);
+
+  return group;
+}
+
+/** Tramo 4 Climax: Highlighted Brillano Relic unsealing the northern path */
+export function createHighlightedBrillanoRelic(): THREE.Group {
+  const group = new THREE.Group();
+  const core = createBrillanoMesh('gold');
+  core.scale.setScalar(1.85);
+  group.add(core);
+
+  const outerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.048, 10, 32),
+    new THREE.MeshBasicMaterial({ color: 0x62f2ff, transparent: true, opacity: 0.82 })
+  );
+  outerRing.position.y = 1.55;
+  outerRing.name = 'relicOuterRing';
+  group.add(outerRing);
+
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.55, 5.2, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe478, transparent: true, opacity: 0.28, depthWrite: false })
+  );
+  beam.position.y = 2.7;
+  group.add(beam);
+
+  return group;
+}
+
