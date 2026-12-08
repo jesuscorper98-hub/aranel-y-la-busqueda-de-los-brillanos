@@ -2676,3 +2676,87 @@ export function createHighlightedBrillanoRelic(): THREE.Group {
   return group;
 }
 
+export interface ZoneBarrierGateRef {
+  group: THREE.Group;
+  barrierWall: THREE.Group;
+  sealCrystal: THREE.Mesh;
+}
+
+/**
+ * Physical Zone Gate sealing the rocky passes between Act I's 4 Zones:
+ * - Two solid carved mossy stone pylons flanking the pass
+ * - Shimmering translucent runic barrier wall + floating lock crystal that shatters when unlocked
+ */
+export function createZoneBarrierGate(
+  textures: ProceduralTextures,
+  spanWidth = 14.5,
+  accentHex = 0xffa838
+): ZoneBarrierGateRef {
+  const group = new THREE.Group();
+  const stoneMat = makeToonMat(textures, { color: 0x9aa49a, map: textures.stoneMap });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 0.9,
+    roughness: 0.25,
+  });
+
+  const halfSpan = spanWidth * 0.5;
+  for (const side of [-1, 1]) {
+    const px = side * halfSpan;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.1, 2.1), stoneMat);
+    base.position.set(px, 0.55, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    group.add(base);
+
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.86, 4.6, 12), stoneMat);
+    pillar.position.set(px, 2.9, 0);
+    pillar.castShadow = true;
+    group.add(pillar);
+
+    const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), trimMat);
+    cap.position.set(px, 5.65, 0);
+    group.add(cap);
+  }
+
+  // Translucent energy barrier wall + runic crossbars + central lock crystal
+  const barrierWall = new THREE.Group();
+  const wallMat = new THREE.MeshBasicMaterial({
+    color: accentHex,
+    transparent: true,
+    opacity: 0.3,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(spanWidth - 1.2, 3.8), wallMat);
+  sheet.position.y = 2.0;
+  barrierWall.add(sheet);
+
+  for (const barY of [0.95, 2.05, 3.15]) {
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, spanWidth - 1.2, 8),
+      trimMat
+    );
+    bar.rotation.z = Math.PI / 2;
+    bar.position.y = barY;
+    barrierWall.add(bar);
+  }
+
+  const sealCrystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.62, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: accentHex,
+      emissiveIntensity: 1.8,
+      roughness: 0.15,
+    })
+  );
+  sealCrystal.position.set(0, 2.35, 0);
+  barrierWall.add(sealCrystal);
+
+  group.add(barrierWall);
+  return { group, barrierWall, sealCrystal };
+}
+
+

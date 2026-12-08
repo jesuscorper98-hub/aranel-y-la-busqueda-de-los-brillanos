@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACT1_CAMP_POS,
+  ACT1_NADIA_CLUE_POS,
   ACT1_PLATFORMS,
   ACT1_PUZZLE_SWITCHES_TOTAL,
   ACT1_TRAMO1_BRILLANOS_TARGET,
   ACT1_TRAMO1_ENEMIES_TARGET,
+  ACT1_ZONE1_SPAWN,
   CAMPAIGN_ACTS,
   DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
   PROLOGUE_BOSS_WAVES,
+  checkPlatformEdgeMantle,
   clampBrightness,
   computeAttackDamage,
   computeChromaKeyPixel,
@@ -21,6 +25,8 @@ import {
   createInitialNewGameSave,
   detectDeviceProfile,
   evaluateAct1Tramo,
+  getAct1ZoneAtZ,
+  getAlbaCorridorCrossSection,
   getEnemyBrillanoDropCount,
   getShopItemCurrentCost,
   groundHeightAt,
@@ -30,6 +36,7 @@ import {
   resolveAdaptiveQualityProfile,
   resolveBrillanoPurchase,
   resolveDrevonPhaseDamage,
+  resolveSolidCollisionsXZ,
   resolveTouchJoystickZone,
   serializeSaveData,
   shouldShowTouchControls,
@@ -64,16 +71,16 @@ test('brightness clamps safely and maps monotonically to ACES tone-mapping expos
   assert.ok(low < mid && mid < high);
 });
 
-test('terrain height function keeps central clearings flat and smoothly raises outer cliffs', () => {
+test('terrain height function keeps zone clearings flat and smoothly raises canyon cliff walls', () => {
   const centerSanctuary = groundHeightAt(0, 0, 'sanctuary');
   const outerSanctuary = groundHeightAt(62, 0, 'sanctuary');
   assert.equal(centerSanctuary, 0);
   assert.ok(outerSanctuary > 5);
 
-  const centerAlba = groundHeightAt(0, 0, 'alba');
-  const outerAlba = groundHeightAt(70, 0, 'alba');
-  assert.ok(Math.abs(centerAlba) < 0.05);
-  assert.ok(outerAlba > 6);
+  const wakeAlba = groundHeightAt(ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z, 'alba');
+  const cliffAlba = groundHeightAt(45, ACT1_ZONE1_SPAWN.z, 'alba');
+  assert.ok(Math.abs(wakeAlba) < 0.1);
+  assert.ok(cliffAlba > 8);
 });
 
 test('crouch, lock-on, upgrades modulate speed & damage; prologue twist triggers after Phase 4', () => {
@@ -187,16 +194,49 @@ test('Act I completion and 7-Act campaign structure validate properly', () => {
   assert.equal(isAct1ObjectiveComplete(5, 5, 4, 4), true);
 });
 
-test('Act I First-Hour 4-tramo progression and elevated walkable platforms resolve deterministically', () => {
+test('Act I First-Hour 4 physically separated zones, solid collisions, and climbable platforms resolve deterministically', () => {
+  // 1. Verify genuine physical separation between the 4 zones (>60m between major landmarks!)
+  const dist1To2 = Math.hypot(ACT1_CAMP_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_CAMP_POS.z - ACT1_ZONE1_SPAWN.z);
+  const dist2To3 = Math.hypot(ACT1_PLATFORMS[0].x - ACT1_CAMP_POS.x, ACT1_PLATFORMS[0].z - ACT1_CAMP_POS.z);
+  const dist3To4 = Math.hypot(ACT1_NADIA_CLUE_POS.x - ACT1_PLATFORMS[2].x, ACT1_NADIA_CLUE_POS.z - ACT1_PLATFORMS[2].z);
+  assert.ok(dist1To2 > 70, `Zone 1 -> Zone 2 should be well separated (got ${dist1To2})`);
+  assert.ok(dist2To3 > 50, `Zone 2 -> Zone 3 should be well separated (got ${dist2To3})`);
+  assert.ok(dist3To4 > 75, `Zone 3 -> Zone 4 should be well separated (got ${dist3To4})`);
+  assert.equal(getAct1ZoneAtZ(ACT1_ZONE1_SPAWN.z), 1);
+  assert.equal(getAct1ZoneAtZ(ACT1_CAMP_POS.z), 2);
+  assert.equal(getAct1ZoneAtZ(ACT1_PLATFORMS[1].z), 3);
+  assert.equal(getAct1ZoneAtZ(ACT1_NADIA_CLUE_POS.z), 4);
+
+  // 2. Verify walkable platform top & climbable edge mantle
   const step1 = ACT1_PLATFORMS[0];
   const groundY = groundHeightAt(step1.x, step1.z, 'alba');
   const platY = surfaceHeightAt(step1.x, step1.z, 'alba', groundY + step1.topY + 0.5);
   assert.ok(platY > groundY + 1.0);
+  const mantleY = checkPlatformEdgeMantle(step1.x - step1.width * 0.5 - 0.35, step1.z, groundY + step1.topY - 0.4, 2.0, 'alba');
+  assert.ok(mantleY !== null && mantleY > groundY + 1.0);
 
+  // 3. Verify solid XZ circle/box collisions with smooth sliding & locked zone barrier blocking
+  const treeCircle = [{ id: 'tree_1', x: 0, z: 95, radius: 1.0 }];
+  const lockedGate = [{ id: 'gate_1_2', minX: -12, maxX: 12, minZ: 53, maxZ: 55, active: true }];
+  const hitTree = resolveSolidCollisionsXZ(0.3, 95.2, 0, 0.55, treeCircle, lockedGate, 'alba');
+  assert.equal(hitTree.collided, true);
+  assert.ok(Math.hypot(hitTree.x - 0, hitTree.z - 95) >= 1.54);
+
+  const hitGate = resolveSolidCollisionsXZ(0, 54.6, 0, 0.55, [], lockedGate, 'alba');
+  assert.equal(hitGate.collided, true);
+  assert.ok(hitGate.z >= 55.54, 'Locked gate must block player from crossing north');
+
+  // Canyon cliff boundary clamps lateral escape cleanly
+  const { centerX, halfWidth } = getAlbaCorridorCrossSection(100);
+  const hitCliff = resolveSolidCollisionsXZ(centerX + halfWidth + 12, 100, 0, 0.55, [], [], 'alba');
+  assert.equal(hitCliff.collided, true);
+  assert.ok(hitCliff.x <= centerX + halfWidth - 0.54);
+
+  // 4. Verify 4-zone progression flow
   let prog = { ...DEFAULT_ACT1_PROGRESS };
   assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
 
-  // Complete Tramo 1 -> advances to Tramo 2
+  // Complete Zona 1 -> unlocks Paso 1->2 (Zona 2)
   prog = {
     ...prog,
     tramo1EnemiesDefeated: ACT1_TRAMO1_ENEMIES_TARGET,
@@ -207,22 +247,23 @@ test('Act I First-Hour 4-tramo progression and elevated walkable platforms resol
   assert.equal(r1.advanced, true);
   prog.tramo = r1.nextTramo;
 
-  // Visit camp & purchase upgrade -> advances to Tramo 3
+  // Visit camp & purchase upgrade -> unlocks Paso 2->3 (Zona 3)
   prog = { ...prog, campVisited: true, shopPurchasedInCamp: true };
   const r2 = evaluateAct1Tramo(prog);
   assert.equal(r2.nextTramo, 3);
   prog.tramo = r2.nextTramo;
 
-  // Activate all 3 crystal switches + inspect Nadia's clue -> advances to Tramo 4
-  prog = { ...prog, puzzleSwitchesActivated: ACT1_PUZZLE_SWITCHES_TOTAL, nadiaClueFound: true };
+  // Activate all 3 crystal switches in Zona 3 -> unlocks Paso 3->4 (Zona 4)
+  prog = { ...prog, puzzleSwitchesActivated: ACT1_PUZZLE_SWITCHES_TOTAL };
   const r3 = evaluateAct1Tramo(prog);
   assert.equal(r3.nextTramo, 4);
   prog.tramo = r3.nextTramo;
 
-  // Defeat northern ambush & collect Highlighted Brillano Relic -> Hour 1 complete!
-  prog = { ...prog, ambushDefeated: true, relicCollected: true };
-  const r4 = evaluateAct1Tramo(prog);
-  assert.equal(r4.hour1Complete, true);
+  // Defeat Zona 4 ambush, collect Reliquia del Alba, and inspect Nadia's clue -> Hour 1 complete!
+  prog = { ...prog, ambushDefeated: true, relicCollected: true, nadiaClueFound: false };
+  assert.equal(evaluateAct1Tramo(prog).hour1Complete, false);
+  prog = { ...prog, nadiaClueFound: true };
+  assert.equal(evaluateAct1Tramo(prog).hour1Complete, true);
 });
 
 test('save serialization round-trips valid data including upgrades, elixirs, act1Progress and drevonPhase', () => {

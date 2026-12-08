@@ -22,7 +22,7 @@ export const DEFAULT_UPGRADES: PlayerUpgrades = {
 };
 
 export const MAX_ELIXIRS = 5;
-export const ACT1_TRAMO1_ENEMIES_TARGET = 3;
+export const ACT1_TRAMO1_ENEMIES_TARGET = 4;
 export const ACT1_TRAMO1_BRILLANOS_TARGET = 4;
 export const ACT1_PUZZLE_SWITCHES_TOTAL = 3;
 
@@ -49,26 +49,26 @@ export const ACT1_TRAMO_META: Record<Act1Tramo, Act1TramoMeta> = {
   1: {
     tramo: 1,
     timeBracket: '0:00 – 0:15',
-    shortTitle: 'Despertar y primeros pasos',
-    objectiveTitle: 'Tramo 1/4 · Despertar en el Claro del Alba',
+    shortTitle: 'Claro del Despertar',
+    objectiveTitle: 'Zona 1/4 · Claro del Despertar',
   },
   2: {
     tramo: 2,
     timeBracket: '0:15 – 0:30',
-    shortTitle: 'Campamento y Bazar de Brillanos',
-    objectiveTitle: 'Tramo 2/4 · Campamento de Bram y Mejoras',
+    shortTitle: 'Campamento del Mercader',
+    objectiveTitle: 'Zona 2/4 · Campamento del Mercader',
   },
   3: {
     tramo: 3,
     timeBracket: '0:30 – 0:45',
-    shortTitle: 'Sendero, puzle y rastro de Nadia',
-    objectiveTitle: 'Tramo 3/4 · Puzle de Cristales y Rastro de Nadia',
+    shortTitle: 'Sendero de las Ruinas y Puzle',
+    objectiveTitle: 'Zona 3/4 · Sendero de las Ruinas y Puzle',
   },
   4: {
     tramo: 4,
     timeBracket: '0:45 – 1:00',
-    shortTitle: 'Emboscada y cierre de la Hora 1',
-    objectiveTitle: 'Tramo 4/4 · Emboscada del Arco del Norte',
+    shortTitle: 'Cañón de la Emboscada y Rastro de Nadia',
+    objectiveTitle: 'Zona 4/4 · Cañón de la Emboscada y Rastro de Nadia',
   },
 };
 
@@ -79,20 +79,48 @@ export interface Act1PlatformSpec {
   width: number;
   depth: number;
   topY: number;
+  climbable?: boolean;
 }
 
-/** Walkable elevated stone platforms across Act I Tramo 3 ruins & overlook */
+/** Walkable & climbable solid stone platforms spread across Zona 3 (Sendero de las Ruinas) */
 export const ACT1_PLATFORMS: Act1PlatformSpec[] = [
-  { id: 'step_1', x: 10.5, z: -3.5, width: 4.2, depth: 4.2, topY: 1.35 },
-  { id: 'step_2', x: 15.2, z: -7.6, width: 4.4, depth: 4.4, topY: 2.55 },
-  { id: 'step_3', x: 13.8, z: -14.2, width: 4.8, depth: 4.8, topY: 3.65 },
-  { id: 'west_ledge', x: -13.5, z: -13.5, width: 4.6, depth: 4.6, topY: 1.95 },
-  { id: 'clue_dais', x: 0.0, z: -19.5, width: 5.4, depth: 4.6, topY: 1.25 },
+  { id: 'step_1', x: 11.5, z: -26.0, width: 4.4, depth: 4.4, topY: 1.25, climbable: true },
+  { id: 'step_2', x: 16.2, z: -33.5, width: 4.6, depth: 4.6, topY: 2.35, climbable: true },
+  { id: 'step_3', x: 14.5, z: -42.5, width: 5.0, depth: 5.0, topY: 3.45, climbable: true },
+  { id: 'west_ledge', x: -10.5, z: -48.5, width: 4.8, depth: 4.8, topY: 1.65, climbable: true },
+  { id: 'ruin_plinth', x: 4.5, z: -58.5, width: 5.2, depth: 4.8, topY: 1.35, climbable: true },
 ];
 
-export const ACT1_CAMP_POS = { x: -12.0, z: 7.5 };
-export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -19.5 };
-export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -38.0 };
+export const ACT1_ZONE1_SPAWN = { x: 0.0, z: 108.0 };
+export const ACT1_GATE_1_2_POS = { x: -2.0, z: 54.0 };
+export const ACT1_CAMP_POS = { x: -14.0, z: 22.0 };
+export const ACT1_GATE_2_3_POS = { x: -1.5, z: -6.0 };
+export const ACT1_GATE_3_4_POS = { x: 0.0, z: -80.0 };
+export const ACT1_AMBUSH_TRIGGER_Z = -95.0;
+export const ACT1_RELIC_POS = { x: 0.0, z: -124.0 };
+export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -132.0 };
+export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -139.0 };
+
+export const ALBA_MIN_Z = -140.0;
+export const ALBA_MAX_Z = 116.0;
+
+export interface CircleCollider {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  maxY?: number;
+}
+
+export interface BoxCollider {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY?: number;
+  active?: boolean;
+}
 
 export const DREVON_TOTAL_PHASES = 4;
 
@@ -306,6 +334,60 @@ export function computeExposureFromBrightness(brightness: number): number {
   return Number((0.68 + ((b - 0.6) / 1.2) * 1.04).toFixed(3));
 }
 
+/**
+ * Piecewise-smooth 4-zone canyon cross-section for Act I (El Claro del Alba):
+ * Defines 4 physically separated clearings connected by narrow rocky passes along Z (+116 -> -140).
+ */
+export function getAlbaCorridorCrossSection(z: number): { centerX: number; halfWidth: number } {
+  const controlPoints: Array<[number, number, number]> = [
+    // [z, centerX, halfWidth]
+    [122, 0, 18],
+    [108, 0, 22], // Zona 1: Claro del Despertar
+    [66, 0, 21],
+    [54, -2, 7.6], // Paso 1 -> 2 (Gate 1-2)
+    [42, -7, 19], // Zona 2: Campamento del Mercader
+    [22, -8, 21],
+    [4, -6, 18],
+    [-6, -1.5, 7.6], // Paso 2 -> 3 (Gate 2-3)
+    [-18, 4, 21], // Zona 3: Sendero de las Ruinas y Puzle
+    [-44, 4, 24],
+    [-68, 2, 20],
+    [-80, 0, 7.6], // Paso 3 -> 4 (Gate 3-4)
+    [-94, 0, 21], // Zona 4: Cañón de la Emboscada y Rastro de Nadia
+    [-122, 0, 23],
+    [-144, 0, 18],
+  ];
+
+  if (z >= controlPoints[0][0]) {
+    return { centerX: controlPoints[0][1], halfWidth: controlPoints[0][2] };
+  }
+  const last = controlPoints[controlPoints.length - 1];
+  if (z <= last[0]) {
+    return { centerX: last[1], halfWidth: last[2] };
+  }
+
+  for (let i = 0; i < controlPoints.length - 1; i++) {
+    const [zA, cxA, hwA] = controlPoints[i];
+    const [zB, cxB, hwB] = controlPoints[i + 1];
+    if (z <= zA && z >= zB) {
+      const t = smoothstep(zA, zB, z);
+      return {
+        centerX: cxA + (cxB - cxA) * t,
+        halfWidth: hwA + (hwB - hwA) * t,
+      };
+    }
+  }
+  return { centerX: 0, halfWidth: 20 };
+}
+
+/** Identifies which physical Act I zone a Z coordinate belongs to */
+export function getAct1ZoneAtZ(z: number): Act1Tramo {
+  if (z > 54) return 1;
+  if (z > -6) return 2;
+  if (z > -80) return 3;
+  return 4;
+}
+
 export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
   const distSq = x * x + z * z;
   const dist = Math.sqrt(distSq);
@@ -320,25 +402,30 @@ export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
     return clearingBlend * (undulation + 0.6) + outerRim;
   }
 
-  // Act I: El Claro del Alba — expanded valley hosting all 4 First-Hour zones cleanly
-  const ridge = smoothstep(54, 78, dist) * 12.5;
-  // Flatten the 4 main gameplay landmarks so camp, ruins, waking clearing & north arena sit naturally
-  const dWake = Math.hypot(x, z - 28);
+  // Act I: 4 physically separated zones connected by forested canyons (~260m corridor)
+  const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
+  const lateralExcess = Math.max(0, Math.abs(x - centerX) - halfWidth);
+  const southExcess = Math.max(0, z - (ALBA_MAX_Z + 2));
+  const northExcess = Math.max(0, ALBA_MIN_Z - 2 - z);
+  const cliffFactor = Math.max(lateralExcess, southExcess, northExcess);
+  const canyonCliff = smoothstep(0, 14, cliffFactor) * 14.5;
+
+  // Flatten the 4 main gameplay landmarks so camp, ruins, waking clearing & north canyon sit cleanly
+  const dWake = Math.hypot(x - ACT1_ZONE1_SPAWN.x, z - ACT1_ZONE1_SPAWN.z);
   const dCamp = Math.hypot(x - ACT1_CAMP_POS.x, z - ACT1_CAMP_POS.z);
-  const dRuins = Math.hypot(x - 10, z + 10);
-  const dNorth = Math.hypot(x, z + 35);
-  const dCenter = Math.hypot(x, z);
+  const dRuins = Math.hypot(x - 4, z + 42);
+  const dNorth = Math.hypot(x, z + 124);
   const flatFactor =
-    smoothstep(7, 14, dWake) *
-    smoothstep(6.5, 13, dCamp) *
-    smoothstep(8, 16, dRuins) *
-    smoothstep(8, 15, dNorth) *
-    smoothstep(6, 13, dCenter);
-  const hills =
-    (Math.sin(x * 0.068 + 0.8) * Math.cos(z * 0.062 - 0.4) * 1.45 +
-      Math.cos((x - z) * 0.042) * 0.72) *
+    smoothstep(7, 15, dWake) *
+    smoothstep(7, 15, dCamp) *
+    smoothstep(12, 22, dRuins) *
+    smoothstep(10, 20, dNorth);
+
+  const gentleUndulation =
+    (Math.sin(x * 0.07 + 0.6) * Math.cos(z * 0.055 - 0.3) * 0.85 +
+      Math.cos((x - z) * 0.038) * 0.42) *
     flatFactor;
-  return hills + ridge;
+  return Math.max(0, gentleUndulation * 0.55) + canyonCliff;
 }
 
 /** Resolves effective walkable surface height including elevated Act I stone platforms */
@@ -346,18 +433,155 @@ export function surfaceHeightAt(x: number, z: number, worldId: WorldId, currentF
   let h = groundHeightAt(x, z, worldId);
   if (worldId === 'alba') {
     for (const p of ACT1_PLATFORMS) {
-      const halfW = p.width * 0.5 + 0.25;
-      const halfD = p.depth * 0.5 + 0.25;
+      const halfW = p.width * 0.5 + 0.16;
+      const halfD = p.depth * 0.5 + 0.16;
       if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
         const platSurfaceY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
-        // Land cleanly on platform if stepping onto it or jumping from above
-        if (currentFeetY >= platSurfaceY - 0.65 && platSurfaceY > h) {
+        // Land cleanly on platform top only if feet are above or stepping onto its top rim
+        if (currentFeetY >= platSurfaceY - 0.55 && platSurfaceY > h) {
           h = platSurfaceY;
         }
       }
     }
   }
   return h;
+}
+
+/**
+ * Checks if an airborne hero is right beside a climbable stone platform edge and eligible to mantle up
+ * (never triggers on solid tree trunks or boulders).
+ */
+export function checkPlatformEdgeMantle(
+  x: number,
+  z: number,
+  feetY: number,
+  velY: number,
+  worldId: WorldId,
+  actorRadius = 0.52
+): number | null {
+  if (worldId !== 'alba' || velY < -8.0) return null;
+  for (const p of ACT1_PLATFORMS) {
+    if (!p.climbable) continue;
+    const platTopY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
+    // Eligible when airborne feet are near the upper rim of the climbable stone ledge
+    if (feetY >= platTopY - 0.92 && feetY <= platTopY + 0.12) {
+      const halfW = p.width * 0.5 + actorRadius + 0.22;
+      const halfD = p.depth * 0.5 + actorRadius + 0.22;
+      if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
+        return platTopY;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Pure XZ solid collision solver with smooth sliding (3 iterative passes):
+ * - Circle-vs-Circle (tree trunks, boulders, pillars, shrine, campfire, archway columns)
+ * - Circle-vs-AABB (stone platform vertical side walls, merchant counter, locked zone barriers)
+ * - Outer cliff / corridor wall clamping
+ */
+export function resolveSolidCollisionsXZ(
+  startX: number,
+  startZ: number,
+  feetY: number,
+  actorRadius: number,
+  circles: readonly CircleCollider[],
+  boxes: readonly BoxCollider[],
+  worldId: WorldId,
+  sanctuaryRadius = 29
+): { x: number; z: number; collided: boolean } {
+  let x = startX;
+  let z = startZ;
+  let collided = false;
+
+  for (let pass = 0; pass < 3; pass++) {
+    // 1. Circle obstacles (tree trunks, boulders, runestones, pillars, campfire)
+    for (let i = 0; i < circles.length; i++) {
+      const c = circles[i];
+      if (c.maxY !== undefined && feetY >= c.maxY - 0.5) continue;
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const minDist = actorRadius + c.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
+        collided = true;
+        const dist = Math.sqrt(distSq);
+        if (dist < 0.0001) {
+          x = c.x + minDist;
+        } else {
+          const push = (minDist - dist) / dist;
+          x += dx * push;
+          z += dz * push;
+        }
+      }
+    }
+
+    // 2. Axis-aligned solid boxes (platform side walls, camp stall counter, locked zone gates)
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.active === false) continue;
+      if (b.topY !== undefined && feetY >= b.topY - 0.52) continue;
+
+      const closestX = Math.max(b.minX, Math.min(b.maxX, x));
+      const closestZ = Math.max(b.minZ, Math.min(b.maxZ, z));
+      const dx = x - closestX;
+      const dz = z - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < actorRadius * actorRadius) {
+        collided = true;
+        if (distSq > 0.000001) {
+          const dist = Math.sqrt(distSq);
+          const push = (actorRadius - dist) / dist;
+          x += dx * push;
+          z += dz * push;
+        } else {
+          // Center slipped inside box: push out toward nearest face + actorRadius
+          const penLeft = Math.abs(x - b.minX);
+          const penRight = Math.abs(b.maxX - x);
+          const penFront = Math.abs(z - b.minZ);
+          const penBack = Math.abs(b.maxZ - z);
+          const minPen = Math.min(penLeft, penRight, penFront, penBack);
+          if (minPen === penLeft) x = b.minX - actorRadius;
+          else if (minPen === penRight) x = b.maxX + actorRadius;
+          else if (minPen === penFront) z = b.minZ - actorRadius;
+          else z = b.maxZ + actorRadius;
+        }
+      }
+    }
+
+    // 3. World perimeter / canyon cliff walls
+    if (worldId === 'sanctuary') {
+      const maxR = sanctuaryRadius - actorRadius;
+      const d = Math.hypot(x, z);
+      if (d > maxR && d > 0.0001) {
+        collided = true;
+        const s = maxR / d;
+        x *= s;
+        z *= s;
+      }
+    } else {
+      if (z > ALBA_MAX_Z - actorRadius) {
+        z = ALBA_MAX_Z - actorRadius;
+        collided = true;
+      } else if (z < ALBA_MIN_Z + actorRadius) {
+        z = ALBA_MIN_Z + actorRadius;
+        collided = true;
+      }
+      const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
+      const maxOffset = Math.max(1.5, halfWidth - actorRadius);
+      if (x > centerX + maxOffset) {
+        x = centerX + maxOffset;
+        collided = true;
+      } else if (x < centerX - maxOffset) {
+        x = centerX - maxOffset;
+        collided = true;
+      }
+    }
+  }
+
+  return { x, z, collided };
 }
 
 export function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -585,7 +809,7 @@ export function getShopItemCurrentCost(itemId: BrillanoShopItemId, upgrades: Pla
   return item.cost;
 }
 
-/** Pure Act I First-Hour 4-Tramo progression evaluator */
+/** Pure Act I First-Hour 4-Zone progression evaluator */
 export function evaluateAct1Tramo(progress: Act1ProgressData): {
   nextTramo: Act1Tramo;
   advanced: boolean;
@@ -602,14 +826,14 @@ export function evaluateAct1Tramo(progress: Act1ProgressData): {
   if (nextTramo === 2 && progress.campVisited && progress.shopPurchasedInCamp) {
     nextTramo = 3;
   }
-  if (
-    nextTramo === 3 &&
-    progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL &&
-    progress.nadiaClueFound
-  ) {
+  if (nextTramo === 3 && progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL) {
     nextTramo = 4;
   }
-  const hour1Complete = nextTramo === 4 && progress.ambushDefeated && progress.relicCollected;
+  const hour1Complete =
+    nextTramo === 4 &&
+    progress.ambushDefeated &&
+    progress.relicCollected &&
+    progress.nadiaClueFound;
   return {
     nextTramo,
     advanced: nextTramo !== progress.tramo,

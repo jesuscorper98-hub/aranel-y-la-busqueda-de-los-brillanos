@@ -50,7 +50,7 @@ const INITIAL_HUD: HudSnapshot = {
   act1BrillanosTarget: 4,
   act1BrillanosCollected: 0,
   defeatedEnemies: 0,
-  act1EnemiesTarget: 3,
+  act1EnemiesTarget: 4,
   act1EnemiesDefeated: 0,
   act1Tramo: 1,
   act1TramoLabel: 'Tramo 1/4 · 0:00–0:15',
