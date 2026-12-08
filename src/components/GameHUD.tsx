@@ -144,16 +144,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           {/* Top-Center: Active Objective & Boss Health Bar */}
-          <div className="flex flex-col items-center gap-2 max-w-md text-center">
+          <div className="flex flex-col items-center gap-1.5 max-w-md text-center">
             {hud.objectiveTitle && (
               <div
-                className="rounded-lg px-4 py-1.5 border border-[#e7c572]/30"
-                style={{ backgroundColor: 'rgba(13, 17, 26, 0.72)' }}
+                className="rounded-lg px-3.5 py-1 border border-[#e7c572]/30"
+                style={{ backgroundColor: 'rgba(13, 17, 26, 0.74)' }}
               >
-                <div className="font-display text-xs sm:text-sm font-bold tracking-wider text-[#f5de9f]">
+                <div className="font-display text-xs sm:text-[13px] font-bold tracking-wider text-[#f5de9f]">
                   {hud.objectiveTitle}
                 </div>
-                <div className="text-[11px] sm:text-xs text-[#dfd7c6] tabular-nums">
+                <div className="text-[11px] text-[#dfd7c6] tabular-nums">
                   {hud.objectiveDetail}
                 </div>
               </div>
@@ -161,16 +161,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             {hud.showBossBar && (
               <div
-                className="w-64 sm:w-80 rounded-lg px-3.5 py-2 border border-[#b45eff]/45"
+                className="w-60 sm:w-72 rounded-lg px-3 py-1.5 border border-[#b45eff]/45"
                 style={{ backgroundColor: 'rgba(18, 12, 28, 0.84)' }}
               >
-                <div className="flex items-center justify-between text-xs mb-1">
+                <div className="flex items-center justify-between text-[11px] mb-1">
                   <span className="font-display font-bold tracking-wider text-[#e2a8ff]">
                     DREVON · SEÑOR DRACÓNIDO
                   </span>
                   <span className="text-[#d6c2e8] tabular-nums">{Math.round(drevonPct)}%</span>
                 </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-sm bg-[#231833] border border-[#b45eff]/35">
+                <div className="h-2 w-full overflow-hidden rounded-sm bg-[#231833] border border-[#b45eff]/35">
                   <div
                     className="h-full transition-all duration-150"
                     style={{

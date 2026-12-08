@@ -4,12 +4,16 @@ import { GameAudio } from './audio';
 import {
   createAncientArchway,
   createAranelRig,
+  createBotw3dWorldBackdrop,
   createBrillanoMesh,
   createBrillanoShrine,
   createDrevonRig,
   createGoblinRig,
+  createLushFoliagePatch,
   createNadiaRig,
-  createStylizedTree,
+  createNaturalTree,
+  createOrganicBoulder,
+  createStandingRunestone,
   type DrevonRig,
   type GoblinRig,
   type HumanoidRig,
@@ -19,9 +23,12 @@ import {
   computeAttackDamage,
   computeExposureFromBrightness,
   computeMovementSpeed,
+  detectDeviceProfile,
   groundHeightAt,
   isAct1ObjectiveComplete,
+  resolveAdaptiveQualityProfile,
   shouldTriggerPrologueTwist,
+  type AdaptiveQualityProfile,
 } from './rules';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import type {
@@ -113,8 +120,14 @@ export class GameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextures;
+  private quality: AdaptiveQualityProfile;
   private audio: GameAudio;
   private isSoftwareGl: boolean;
+  private clouds3D: THREE.Group[] = [];
+  private staffCastAnimTimer = 0;
+  private windTimeUniform = { value: 0 };
+  private firefliesMesh: THREE.InstancedMesh | null = null;
+  private fireflySeeds: { x: number; y: number; z: number; phase: number; amp: number }[] = [];
 
   // Lights
   private sunLight: THREE.DirectionalLight;
@@ -244,10 +257,17 @@ export class GameEngine {
     this.settings = { ...initialSettings };
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareWebGL();
+    const deviceKind = detectDeviceProfile(
+      window.innerWidth,
+      window.innerHeight,
+      navigator.maxTouchPoints ?? 0,
+      window.matchMedia?.('(pointer: coarse)').matches ?? false
+    );
+    this.quality = resolveAdaptiveQualityProfile(deviceKind, this.isSoftwareGl, window.devicePixelRatio || 1);
     this.audio = new GameAudio();
     this.audio.setEnabled(this.settings.musicEnabled);
 
-    // Renderer setup
+    // Renderer setup using Adaptive 4K quality profile
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -255,8 +275,8 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = computeExposureFromBrightness(this.settings.brightness);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(this.quality.pixelRatio);
+    this.renderer.shadowMap.enabled = this.quality.enableShadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = Math.max(container.clientWidth, 320);
@@ -269,8 +289,8 @@ export class GameEngine {
 
     // Scene & Camera
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x5584b8);
-    this.scene.fog = new THREE.FogExp2(0x6c96c2, 0.0115);
+    this.scene.background = new THREE.Color(0x233858);
+    this.scene.fog = new THREE.FogExp2(0x526a86, 0.0072);
 
     this.camera = new THREE.PerspectiveCamera(54, width / height, 0.15, 220);
 
@@ -279,14 +299,14 @@ export class GameEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Balanced warm/cool 3-point outdoor lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x9ed4ff, 0x3b5836, 0.76);
+    // Balanced warm sunset key + cool twilight sky fill & rim lighting (BoTW vibrant palette)
+    this.hemiLight = new THREE.HemisphereLight(0x98ccff, 0x35582e, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe9c4, 1.72);
-    this.sunLight.position.set(24, 34, 18);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight = new THREE.DirectionalLight(0xffdea4, 1.85);
+    this.sunLight.position.set(18, 24, 24);
+    this.sunLight.castShadow = this.quality.enableShadows;
+    this.sunLight.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
     const d = 34;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -298,21 +318,23 @@ export class GameEngine {
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x88b8ff, 0.65);
-    this.rimLight.position.set(-20, 14, -22);
+    this.rimLight = new THREE.DirectionalLight(0x88c0ff, 0.92);
+    this.rimLight.position.set(-20, 15, -24);
     this.scene.add(this.rimLight);
 
-    // Procedural textures
-    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+    // Procedural Zelda cel-shading & PBR surface textures
+    const maxAniso = Math.min(this.quality.anisotropyCap, this.renderer.capabilities.getMaxAnisotropy());
+    this.textures = createProceduralTextures(maxAniso);
 
-    // Build both outdoor worlds
+    // Build both outdoor true-3D Zelda highland worlds
     this.scene.add(this.worldGroup, this.actorGroup, this.fxGroup);
     this.buildSanctuaryWorld();
     this.buildAlbaWorld();
+    this.buildAmbientFireflies();
     this.worldGroup.add(this.sanctuaryWorld, this.albaWorld);
     this.albaWorld.visible = false;
 
-    // Build primary characters
+    // Build primary articulated cel-shaded 3D characters
     this.aranel = createAranelRig(this.textures);
     this.nadia = createNadiaRig(this.textures);
     this.drevon = createDrevonRig(this.textures);
@@ -354,6 +376,8 @@ export class GameEngine {
 
     this.emitHud();
     this.lastTimeMs = performance.now();
+    // Immediate synchronous first paint so canvas is never blank on initial load or ?autostart=1
+    this.renderer.render(this.scene, this.camera);
     this.scheduleNextFrame();
   }
 
@@ -383,145 +407,297 @@ export class GameEngine {
     return mesh;
   }
 
+  private buildGrassField(worldId: WorldId, parent: THREE.Group): void {
+    // Breath-of-the-Wild GPU wind-swaying instanced painterly botanical meadow tufts (zero spiky low-poly cones!)
+    const tuftGeo = new THREE.PlaneGeometry(0.95, 0.56);
+    tuftGeo.translate(0, 0.24, 0);
+    const tuftMat = new THREE.MeshStandardMaterial({
+      map: this.textures.foliageCardMap,
+      color: worldId === 'sanctuary' ? 0x629644 : 0x94b84a,
+      emissive: new THREE.Color(worldId === 'sanctuary' ? 0x162a10 : 0x263612),
+      emissiveIntensity: 0.24,
+      alphaTest: 0.34,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+    });
+    tuftMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = this.windTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uWindTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float bend = clamp(position.y / 0.56, 0.0, 1.0);
+          float phase = instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.35;
+          transformed.x += sin(uWindTime * 2.0 + phase) * 0.12 * bend * bend;
+          transformed.z += cos(uWindTime * 1.6 + phase * 1.2) * 0.08 * bend * bend;`
+        );
+    };
+
+    const count = this.quality.grassCount;
+    const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, count);
+    inst.frustumCulled = false;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const minR = worldId === 'sanctuary' ? 10.2 : 5.2;
+      const dist = minR + Math.sqrt((i + 1) / count) * 28.5;
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      const y = groundHeightAt(x, z, worldId);
+
+      dummy.position.set(x, y - 0.06, z);
+      dummy.rotation.set(0.12, (i * 1.73) % (Math.PI * 2), 0);
+      const s = 0.72 + ((i * 17) % 10) * 0.065;
+      dummy.scale.set(s * 1.15, s * 0.88, s);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+
+      col.setHSL(
+        worldId === 'sanctuary' ? 0.275 + (i % 5) * 0.012 : 0.225 + (i % 5) * 0.014,
+        0.42,
+        0.36 + (i % 4) * 0.045
+      );
+      inst.setColorAt(i, col);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    parent.add(inst);
+  }
+
+  private buildAmbientFireflies(): void {
+    const count = this.quality.fireflyCount;
+    const geo = new THREE.OctahedronGeometry(0.08, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(geo, mat, count);
+    inst.frustumCulled = false;
+    const col = new THREE.Color();
+
+    this.fireflySeeds = [];
+    for (let i = 0; i < count; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const dist = 2.5 + Math.sqrt((i + 1) / count) * 24;
+      this.fireflySeeds.push({
+        x: Math.cos(ang) * dist,
+        y: 0.75 + (i % 7) * 0.55,
+        z: Math.sin(ang) * dist - 2.5,
+        phase: i * 1.37,
+        amp: 0.45 + (i % 4) * 0.2,
+      });
+      col.setHex(i % 3 === 0 ? 0x76f4ff : 0xffe484);
+      inst.setColorAt(i, col);
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.firefliesMesh = inst;
+    this.fxGroup.add(inst);
+  }
+
+  private updateAmbientFireflies(time: number): void {
+    if (!this.firefliesMesh) return;
+    for (let i = 0; i < this.fireflySeeds.length; i++) {
+      const f = this.fireflySeeds[i];
+      const px = f.x + Math.sin(time * 0.55 + f.phase) * f.amp;
+      const py = f.y + Math.sin(time * 1.25 + f.phase * 1.3) * 0.45;
+      const pz = f.z + Math.cos(time * 0.48 + f.phase) * f.amp;
+      const pulse = 0.65 + 0.45 * Math.sin(time * 2.8 + f.phase);
+      _mat4.compose(_v1.set(px, py, pz), _quat.identity(), _scaleVec.setScalar(pulse));
+      this.firefliesMesh.setMatrixAt(i, _mat4);
+    }
+    this.firefliesMesh.instanceMatrix.needsUpdate = true;
+  }
+
   private buildSanctuaryWorld(): void {
+    // True 3D Zelda Breath-of-the-Wild alpine mountains, fairytale castle, sky dome & volumetric clouds
+    const backdrop = createBotw3dWorldBackdrop('sanctuary', this.textures);
+    this.sanctuaryWorld.add(backdrop.group);
+    this.clouds3D.push(...backdrop.clouds);
     this.sanctuaryWorld.add(this.buildTerrainMesh('sanctuary'));
 
-    // Central carved stone plaza disc (offset Y >= 0.025 to prevent Z-fighting)
-    const plazaMat = new THREE.MeshStandardMaterial({
+    // Natural Voronoi mossy flagstones feathered seamlessly into the meadow grass
+    const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: this.textures.stoneMap,
-      bumpMap: this.textures.stoneBumpMap,
-      bumpScale: 0.06,
-      roughness: 0.82,
+      map: this.textures.cobbleMap,
+      bumpMap: this.textures.cobbleBumpMap,
+      bumpScale: 0.14,
+      alphaMap: this.textures.cobbleAlphaMap,
+      transparent: true,
+      roughness: 0.88,
+      depthWrite: false,
     });
-    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 12.2, 0.12, 24), plazaMat);
-    plaza.position.y = 0.04;
+    const plazaGeo = new THREE.PlaneGeometry(25, 25);
+    plazaGeo.rotateX(-Math.PI / 2);
+    const plaza = new THREE.Mesh(plazaGeo, cobbleMat);
+    plaza.position.y = 0.02;
     plaza.receiveShadow = true;
     this.sanctuaryWorld.add(plaza);
 
-    // Ornate Brillanos Shrine Altar in the center-north
+    // Ornate weathered stone Brillanos Shrine Altar
     const shrine = createBrillanoShrine(this.textures);
-    shrine.position.set(0, groundHeightAt(0, -1.5, 'sanctuary'), -1.5);
+    shrine.position.set(0, groundHeightAt(0, -1.8, 'sanctuary'), -1.8);
     this.sanctuaryWorld.add(shrine);
 
-    // Iconic tall stone archway landmark framing the vista behind the altar
+    // Curved Romanesque/Gothic Mossy Stone Archway with Hanging Warm Lanterns
     const arch = createAncientArchway(this.textures);
-    arch.position.set(0, groundHeightAt(0, -17.5, 'sanctuary'), -17.5);
+    arch.position.set(0, groundHeightAt(0, -15.5, 'sanctuary'), -15.5);
     this.sanctuaryWorld.add(arch);
 
-    // Flanking mossy stone pillars around the sanctuary circle
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.textures.stoneMap,
-      roughness: 0.85,
-    });
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + 0.4;
-      const r = 14.5;
-      const px = Math.cos(ang) * r;
-      const pz = Math.sin(ang) * r;
-      const h = 3.2 + (i % 2) * 1.4;
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.68, h, 8), pillarMat);
-      pillar.position.set(px, groundHeightAt(px, pz, 'sanctuary') + h * 0.5, pz);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      this.sanctuaryWorld.add(pillar);
+    // Warm golden lantern point light beneath the archway + soft cyan shrine glow (budget: 2 lights)
+    const archWarmGlow = new THREE.PointLight(0xffb454, 18, 24, 1.8);
+    archWarmGlow.position.set(0, 4.4, -14.2);
+    this.sanctuaryWorld.add(archWarmGlow);
+
+    const shrineCyanGlow = new THREE.PointLight(0x58e8ff, 12, 16, 1.8);
+    shrineCyanGlow.position.set(0, 2.2, -1.8);
+    this.sanctuaryWorld.add(shrineCyanGlow);
+
+    // Glowing cyan standing runestones flanking the sanctuary clearing
+    const runestonePositions: [number, number, number][] = [
+      [-8.8, -4.5, 0.45],
+      [9.2, -5.2, -0.5],
+      [-7.4, 6.2, 0.8],
+      [8.0, 5.4, -0.75],
+    ];
+    for (const [rx, rz, ry] of runestonePositions) {
+      const rune = createStandingRunestone(this.textures, 0.94);
+      rune.position.set(rx, groundHeightAt(rx, rz, 'sanctuary'), rz);
+      rune.rotation.y = ry;
+      this.sanctuaryWorld.add(rune);
     }
 
-    // Perimeter stylized forest grove + boulders
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c6472, roughness: 0.9, flatShading: true });
-    for (let i = 0; i < 34; i++) {
-      const ang = (i / 34) * Math.PI * 2;
-      const dist = 25 + (i % 3) * 6.5;
+    // Lush painterly fern & glowing wildflower patches framing the edge of the flagstones
+    const shrubRing: [number, number, number][] = [
+      [-6.5, -2.5, 1.2],
+      [6.8, -2.8, 1.1],
+      [-5.6, 5.2, 0.95],
+      [5.9, 4.8, 1.05],
+      [-10.2, 1.4, 1.3],
+      [10.4, 0.8, 1.25],
+      [-4.8, -13.2, 1.35],
+      [5.0, -13.4, 1.3],
+    ];
+    shrubRing.forEach(([sx, sz, sc], idx) => {
+      const patch = createLushFoliagePatch(this.textures, 'sanctuary', sc, idx + 1);
+      patch.position.set(sx, groundHeightAt(sx, sz, 'sanctuary'), sz);
+      this.sanctuaryWorld.add(patch);
+    });
+
+    // Lush Breath-of-the-Wild botanical illustrated oak trees & mossy boulders framing the vista
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      // Leave a wide scenic vista window behind the archway to showcase the 4K mountains & castle!
+      const normAng = Math.atan2(Math.sin(ang), Math.cos(ang));
+      if (Math.abs(normAng + Math.PI / 2) < 0.48) continue;
+
+      const dist = 19.5 + (i % 3) * 6.5;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      const tree = createStylizedTree(0.92 + (i % 4) * 0.16, false);
+      const tree = createNaturalTree(this.textures, 0.9 + (i % 4) * 0.14, 'emerald', i + 1);
       tree.position.set(x, groundHeightAt(x, z, 'sanctuary'), z);
-      tree.rotation.y = i * 1.1;
       this.sanctuaryWorld.add(tree);
 
       if (i % 2 === 0) {
-        const bx = Math.cos(ang + 0.08) * (dist - 3.5);
-        const bz = Math.sin(ang + 0.08) * (dist - 3.5);
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + (i % 3) * 0.45, 0), rockMat);
-        rock.scale.set(1.2, 0.78, 1.0);
-        rock.position.set(bx, groundHeightAt(bx, bz, 'sanctuary') + 0.55, bz);
-        rock.rotation.set(0.2, i, 0.1);
-        rock.castShadow = true;
-        rock.receiveShadow = true;
-        this.sanctuaryWorld.add(rock);
+        const bx = Math.cos(ang + 0.08) * (dist - 4.4);
+        const bz = Math.sin(ang + 0.08) * (dist - 4.4);
+        const boulder = createOrganicBoulder(this.textures, 0.95 + (i % 3) * 0.32, i + 3);
+        boulder.position.set(bx, groundHeightAt(bx, bz, 'sanctuary'), bz);
+        boulder.rotation.set(0.08, i, 0.06);
+        this.sanctuaryWorld.add(boulder);
       }
     }
+
+    this.buildGrassField('sanctuary', this.sanctuaryWorld);
   }
 
   private buildAlbaWorld(): void {
+    // True 3D Zelda golden-dawn mountains, highland castle & volumetric clouds
+    const backdrop = createBotw3dWorldBackdrop('alba', this.textures);
+    this.albaWorld.add(backdrop.group);
+    this.clouds3D.push(...backdrop.clouds);
     this.albaWorld.add(this.buildTerrainMesh('alba'));
 
-    // Curved stone stepping trail leading north toward the Ancient Watchtower Arch
-    const stoneMat = new THREE.MeshStandardMaterial({
+    // Winding feathered mossy flagstone trail leading through the dawn meadow to the northern stone portal
+    const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: this.textures.stoneMap,
-      bumpMap: this.textures.stoneBumpMap,
-      bumpScale: 0.08,
-      roughness: 0.84,
+      map: this.textures.cobbleMap,
+      bumpMap: this.textures.cobbleBumpMap,
+      bumpScale: 0.14,
+      alphaMap: this.textures.cobbleAlphaMap,
+      transparent: true,
+      roughness: 0.88,
+      depthWrite: false,
     });
+    const slabGeo = new THREE.PlaneGeometry(5.6, 5.6);
+    slabGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < 12; i++) {
       const t = i / 11;
-      const z = 12 - t * 32;
-      const x = Math.sin(t * Math.PI * 1.4) * 3.8;
-      const slab = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.5, 0.14, 7), stoneMat);
-      slab.position.set(x, groundHeightAt(x, z, 'alba') + 0.04, z);
+      const z = 11 - t * 32;
+      const x = Math.sin(t * Math.PI * 1.35) * 3.6;
+      const slab = new THREE.Mesh(slabGeo, cobbleMat);
+      slab.position.set(x, groundHeightAt(x, z, 'alba') + 0.025, z);
       slab.rotation.y = i * 0.7;
       slab.receiveShadow = true;
       this.albaWorld.add(slab);
     }
 
-    // Tall Dawn Monument Archway + Campaign Runestone Monolith on the northern rise
+    // Curved Ancient Mossy Portal Archway on the northern rise
     const arch = createAncientArchway(this.textures);
     arch.position.set(0, groundHeightAt(0, -23, 'alba'), -23);
     this.albaWorld.add(arch);
 
-    const monolithGroup = new THREE.Group();
-    const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.4, 0.75), stoneMat);
-    monolith.position.y = 2.2;
-    monolith.castShadow = true;
-    const gem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.55, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xffd662,
-        emissive: 0xd98a12,
-        emissiveIntensity: 1.4,
-        roughness: 0.15,
-      })
-    );
-    gem.position.y = 5.1;
-    monolithGroup.add(monolith, gem);
-    monolithGroup.position.set(7.5, groundHeightAt(7.5, -14, 'alba'), -14);
-    this.albaWorld.add(monolithGroup);
+    // Glowing Cyan Standing Runestones along the path
+    for (const [rx, rz, sc, rot] of [
+      [-6.8, 3.2, 1.05, 0.4],
+      [-5.4, 1.8, 0.72, 0.65],
+      [7.4, -12.5, 1.15, -0.5],
+      [-9.2, -11.5, 0.95, 0.55],
+    ]) {
+      const rune = createStandingRunestone(this.textures, sc);
+      rune.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
+      rune.rotation.y = rot;
+      this.albaWorld.add(rune);
+    }
 
-    // Golden-dawn stylized forest ring & boulders
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6f685d, roughness: 0.88, flatShading: true });
-    for (let i = 0; i < 38; i++) {
-      const ang = (i / 38) * Math.PI * 2;
-      const dist = 28 + (i % 4) * 5.8;
+    // Golden-dawn wildflowers & ferns along the trail
+    for (let s = 0; s < 10; s++) {
+      const side = s % 2 === 0 ? -1 : 1;
+      const sx = side * (4.6 + (s % 3) * 2.2);
+      const sz = 9 - s * 3.1;
+      const patch = createLushFoliagePatch(this.textures, 'alba', 0.95 + (s % 3) * 0.2, s + 5);
+      patch.position.set(sx, groundHeightAt(sx, sz, 'alba'), sz);
+      this.albaWorld.add(patch);
+    }
+
+    // Golden-dawn illustrated botanical trees & mossy boulders
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const normAng = Math.atan2(Math.sin(ang), Math.cos(ang));
+      if (Math.abs(normAng + Math.PI / 2) < 0.36) continue;
+
+      const dist = 23 + (i % 4) * 6.0;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      const tree = createStylizedTree(0.95 + (i % 3) * 0.2, true);
+      const tree = createNaturalTree(this.textures, 0.94 + (i % 3) * 0.18, 'golden', i + 17);
       tree.position.set(x, groundHeightAt(x, z, 'alba'), z);
-      tree.rotation.y = i * 0.9;
       this.albaWorld.add(tree);
 
       if (i % 3 === 0) {
         const rx = Math.cos(ang + 0.1) * (dist - 6);
         const rz = Math.sin(ang + 0.1) * (dist - 6);
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3 + (i % 3) * 0.4, 0), rockMat);
-        rock.scale.set(1.3, 0.75, 1.1);
-        rock.position.set(rx, groundHeightAt(rx, rz, 'alba') + 0.55, rz);
-        rock.castShadow = true;
-        rock.receiveShadow = true;
+        const rock = createOrganicBoulder(this.textures, 1.1 + (i % 3) * 0.3, i + 9);
+        rock.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
         this.albaWorld.add(rock);
       }
     }
+
+    this.buildGrassField('alba', this.albaWorld);
   }
 
   private setWorldTheme(worldId: WorldId): void {
@@ -530,20 +706,20 @@ export class GameEngine {
     this.albaWorld.visible = worldId === 'alba';
 
     if (worldId === 'sanctuary') {
-      this.scene.background = new THREE.Color(0x5282b8);
-      this.scene.fog = new THREE.FogExp2(0x6b95c2, 0.011);
-      this.sunLight.color.setHex(0xfff0d2);
-      this.sunLight.position.set(24, 34, 18);
-      this.hemiLight.color.setHex(0x9fd4ff);
-      this.hemiLight.groundColor.setHex(0x3a5c38);
+      this.scene.background = new THREE.Color(0x28436b);
+      this.scene.fog = new THREE.FogExp2(0x7c9cb8, 0.0038);
+      this.sunLight.color.setHex(0xffe2a8);
+      this.sunLight.position.set(18, 24, 24);
+      this.hemiLight.color.setHex(0xa8d6ff);
+      this.hemiLight.groundColor.setHex(0x3a6232);
     } else {
       // Golden dawn atmosphere for El Claro del Alba (Act I)
-      this.scene.background = new THREE.Color(0xc98b5b);
-      this.scene.fog = new THREE.FogExp2(0xd99e6e, 0.0105);
-      this.sunLight.color.setHex(0xffd79e);
-      this.sunLight.position.set(-28, 22, -24);
-      this.hemiLight.color.setHex(0xffe0b2);
-      this.hemiLight.groundColor.setHex(0x4a5e32);
+      this.scene.background = new THREE.Color(0x88b8e2);
+      this.scene.fog = new THREE.FogExp2(0xe2c298, 0.0036);
+      this.sunLight.color.setHex(0xffda94);
+      this.sunLight.position.set(-22, 22, 20);
+      this.hemiLight.color.setHex(0xffeac4);
+      this.hemiLight.groundColor.setHex(0x527238);
     }
   }
 
@@ -559,7 +735,7 @@ export class GameEngine {
   }
 
   private spawnBrillano(x: number, z: number, variant: 'cyan' | 'gold' = 'cyan'): void {
-    const mesh = createBrillanoMesh(this.textures, variant);
+    const mesh = createBrillanoMesh(variant);
     const y = groundHeightAt(x, z, this.worldId);
     mesh.position.set(x, y, z);
     this.actorGroup.add(mesh);
@@ -648,38 +824,38 @@ export class GameEngine {
     document.body.dataset.state = 'title';
     document.exitPointerLock?.();
 
-    // Stage iconic trio in the live 3D Title Diorama:
-    // Aranel foreground-right-center facing camera so crimson hat + white "A" & bi-color staff shine!
-    this.playerPos.set(-1.35, groundHeightAt(-1.35, 3.6, 'sanctuary'), 3.6);
-    this.playerYaw = 0.28;
+    // Stage iconic trio heroically inside the twilight mossy archway vista:
+    this.playerPos.set(-1.55, groundHeightAt(-1.55, 3.85, 'sanctuary'), 3.85);
+    this.playerYaw = 0.24;
     this.aranel.root.position.copy(this.playerPos);
     this.aranel.root.rotation.set(0, this.playerYaw, 0);
     this.aranel.bodyGroup.rotation.set(0, 0, 0);
     this.aranel.bodyGroup.position.set(0, 0, 0);
 
-    // Nadia beside the Brillanos shrine
+    // Nadia foreground-right beside the Brillanos shrine
     this.nadiaPresent = true;
     this.nadia.root.visible = true;
-    this.nadiaPos.set(2.1, groundHeightAt(2.1, 2.2, 'sanctuary'), 2.2);
-    this.nadiaYaw = -0.35;
+    this.nadiaPos.set(1.7, groundHeightAt(1.7, 3.35, 'sanctuary'), 3.35);
+    this.nadiaYaw = -0.26;
     this.nadia.root.position.copy(this.nadiaPos);
     this.nadia.root.rotation.set(0, this.nadiaYaw, 0);
 
-    // Drevon hovering menacingly behind the shrine, framed cleanly BELOW the upper sky title
+    // Drevon hovering heroically inside the distant mossy arch, cleanly BELOW the sky title
     this.drevonPresent = true;
     this.drevon.root.visible = true;
-    this.drevonPos.set(0.2, 2.55, -8.2);
+    this.drevonPos.set(0.05, 1.35, -6.4);
     this.drevonYaw = 0;
     this.drevon.root.position.copy(this.drevonPos);
     this.drevon.root.rotation.set(0, 0, 0);
 
     // Luminous Brillanos hovering around the shrine
-    this.spawnBrillano(0, -1.5, 'cyan');
-    this.spawnBrillano(-1.1, -1.1, 'gold');
-    this.spawnBrillano(1.1, -1.1, 'cyan');
+    this.spawnBrillano(0, -1.8, 'cyan');
+    this.spawnBrillano(-1.15, -1.25, 'gold');
+    this.spawnBrillano(1.15, -1.25, 'cyan');
 
-    this.camCurrentPos.set(0.3, 2.75, 11.8);
-    this.camCurrentLook.set(0.1, 2.85, -1.4);
+    // Look slightly higher into twilight sky negative space so title text never overlaps the stone archway
+    this.camCurrentPos.set(0.1, 2.22, 9.6);
+    this.camCurrentLook.set(0.05, 2.65, -1.6);
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camCurrentLook);
     this.emitHud();
@@ -800,6 +976,23 @@ export class GameEngine {
       'crimson',
       4.0
     );
+    // Snap actors and third-person camera immediately & render first gameplay frame
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.y = this.playerYaw;
+    this.nadia.root.position.copy(this.nadiaPos);
+    this.nadia.root.rotation.y = this.nadiaYaw;
+    this.drevon.root.position.copy(this.drevonPos);
+    const horizDist = Math.cos(this.camPitch) * this.camDist;
+    const vertDist = Math.sin(this.camPitch) * this.camDist + 1.9;
+    this.camCurrentPos.set(
+      this.playerPos.x + Math.sin(this.camYaw) * horizDist,
+      this.playerPos.y + vertDist,
+      this.playerPos.z + Math.cos(this.camYaw) * horizDist
+    );
+    this.camCurrentLook.set(this.playerPos.x, this.playerPos.y + 1.55, this.playerPos.z);
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
@@ -938,8 +1131,8 @@ export class GameEngine {
     this.renderer.toneMappingExposure = computeExposureFromBrightness(next.brightness);
     // Subtle real-time light intensity boost/dim so brightness slider has immediate visible feedback
     const lightMult = 0.72 + ((next.brightness - 0.6) / 1.2) * 0.65;
-    this.sunLight.intensity = 1.72 * lightMult;
-    this.hemiLight.intensity = 0.76 * lightMult;
+    this.sunLight.intensity = 1.88 * lightMult;
+    this.hemiLight.intensity = 0.62 * lightMult;
     this.audio.setEnabled(next.musicEnabled);
     this.emitHud();
   }
@@ -1034,7 +1227,8 @@ export class GameEngine {
   private castStaffBolt(): void {
     if (this.staffCooldown > 0) return;
     this.activeWeapon = 'staff';
-    this.staffCooldown = 0.52;
+    this.staffCooldown = 0.48;
+    this.staffCastAnimTimer = 0.36; // dynamic 3D staff thrust & spell-casting animation!
     this.audio.playStaffCast();
 
     // Shoot luminous bi-color cyan/gold arcane orb forward (or toward locked target)
@@ -1050,7 +1244,13 @@ export class GameEngine {
     const orbGeo = new THREE.OctahedronGeometry(0.24, 1);
     const orbMat = new THREE.MeshBasicMaterial({ color: this.comboStep % 2 === 0 ? 0x58f0ff : 0xffd257 });
     const mesh = new THREE.Mesh(orbGeo, orbMat);
-    const spawnPos = this.playerPos.clone().add(new THREE.Vector3(0, 1.35, 0)).addScaledVector(dir, 0.9);
+    // Spawn directly in front of Aranel's outstretched 3D staff crystal tip
+    const leftOffsetX = -Math.cos(this.playerYaw) * 0.42;
+    const leftOffsetZ = Math.sin(this.playerYaw) * 0.42;
+    const spawnPos = this.playerPos
+      .clone()
+      .add(new THREE.Vector3(leftOffsetX, 1.52, leftOffsetZ))
+      .addScaledVector(dir, 0.95);
     mesh.position.copy(spawnPos);
     this.fxGroup.add(mesh);
 
@@ -1270,6 +1470,8 @@ export class GameEngine {
     }
 
     const time = performance.now() * 0.001;
+    this.windTimeUniform.value = time;
+    this.updateAmbientFireflies(time);
     this.updateBrillanos(dt, time);
     this.updateParticles(dt);
 
@@ -1320,6 +1522,9 @@ export class GameEngine {
         break;
     }
 
+    // Animate drifting 3D volumetric Zelda clouds & secondary 3D character details (tail, cape, lightning)
+    this.update3dEnvironmentAndFX(dt, time);
+
     // Throttle HUD emission to <= 8 Hz for smooth React performance
     this.hudEmitAcc += dt;
     if (this.hudEmitAcc >= 0.125) {
@@ -1328,25 +1533,60 @@ export class GameEngine {
     }
   }
 
+  /** Smooth 3D secondary motion: drifting highland clouds, Drevon's swaying tail & crackling trident, Nadia's cape */
+  private update3dEnvironmentAndFX(dt: number, time: number): void {
+    for (let i = 0; i < this.clouds3D.length; i++) {
+      const c = this.clouds3D[i];
+      const ang = Math.atan2(c.position.z, c.position.x) + dt * (0.012 + (i % 3) * 0.004);
+      const rad = Math.hypot(c.position.x, c.position.z);
+      c.position.x = Math.cos(ang) * rad;
+      c.position.z = Math.sin(ang) * rad;
+      c.rotation.y = -ang;
+    }
+
+    if (this.drevonPresent && this.drevon.root.visible) {
+      this.drevon.tailPivot.rotation.y = Math.sin(time * 2.4) * 0.26;
+      this.drevon.tailPivot.rotation.x = Math.cos(time * 1.8) * 0.08;
+      this.drevon.lightningGroup.rotation.y += dt * 4.2;
+      const pulse = 0.85 + Math.sin(time * 14) * 0.22;
+      this.drevon.orbMesh.scale.setScalar(pulse);
+    }
+
+    if (this.nadiaPresent && this.nadia.root.visible && this.nadia.capePivot) {
+      this.nadia.capePivot.rotation.x = 0.1 + Math.sin(time * 2.6) * 0.08;
+    }
+  }
+
   private updateTitleDiorama(dt: number, time: number): void {
-    // Gentle idle breathing for Aranel, Nadia, and hovering wing-flapping Drevon
-    this.aranel.bodyGroup.position.y = Math.sin(time * 2.2) * 0.04;
-    this.aranel.leftArm.rotation.x = -0.25 + Math.sin(time * 1.8) * 0.06;
-    this.aranel.rightArm.rotation.x = -0.1 + Math.cos(time * 1.8) * 0.05;
+    // Living 3D hero stance: Aranel gently breathing & looking toward viewer, Nadia's cloak flowing, Drevon hovering
+    this.aranel.bodyGroup.position.y = Math.sin(time * 2.2) * 0.028;
+    this.aranel.headGroup.rotation.y = Math.sin(time * 0.9) * 0.08;
+    this.aranel.leftArm.rotation.x = -0.26 + Math.sin(time * 1.8) * 0.05;
+    this.aranel.rightArm.rotation.x = -0.14 + Math.cos(time * 1.8) * 0.04;
+    if (this.aranel.staffCrystal) {
+      this.aranel.staffCrystal.rotation.y += dt * 1.6;
+    }
 
-    this.nadia.bodyGroup.position.y = Math.sin(time * 2.0 + 1.1) * 0.035;
+    this.nadia.bodyGroup.position.y = Math.sin(time * 2.0 + 1.1) * 0.026;
+    this.nadia.headGroup.rotation.y = Math.sin(time * 0.85 + 1.5) * 0.08;
+    this.nadia.rightArm.rotation.x = -0.2 + Math.sin(time * 1.7) * 0.04;
 
-    this.drevon.root.position.set(0.2 + Math.sin(time * 0.8) * 0.7, 2.55 + Math.sin(time * 2.1) * 0.28, -8.2);
-    this.drevon.leftWing.rotation.y = 0.25 + Math.sin(time * 4.5) * 0.45;
-    this.drevon.rightWing.rotation.y = -0.25 - Math.sin(time * 4.5) * 0.45;
-    this.drevon.orbMesh.rotation.y += dt * 2.5;
+    this.drevon.root.position.set(
+      0.05 + Math.sin(time * 0.75) * 0.45,
+      1.35 + Math.sin(time * 2.1) * 0.2,
+      -6.4
+    );
+    this.drevon.leftWing.rotation.y = 0.22 + Math.sin(time * 4.2) * 0.36;
+    this.drevon.rightWing.rotation.y = -0.22 - Math.sin(time * 4.2) * 0.36;
+    this.drevon.weaponArm.rotation.x = -0.22 + Math.sin(time * 2.1) * 0.08;
+    this.drevon.orbMesh.rotation.y += dt * 2.8;
 
-    // Cinematic living world camera pan framing all three heroes cleanly below upper sky title
-    const camX = Math.sin(time * 0.26) * 2.0;
-    const camY = 2.75 + Math.sin(time * 0.4) * 0.16;
-    const camZ = 11.8 + Math.cos(time * 0.26) * 0.75;
+    // Cinematic living 3D world camera pan framing Aranel, Nadia, Drevon, mossy arch, 3D castle & snow peaks
+    const camX = 0.1 + Math.sin(time * 0.24) * 0.95;
+    const camY = 2.22 + Math.sin(time * 0.4) * 0.1;
+    const camZ = 9.6 + Math.cos(time * 0.24) * 0.45;
     this.camCurrentPos.lerp(_camDesired.set(camX, camY, camZ), 1 - Math.exp(-3 * dt));
-    this.camCurrentLook.lerp(_lookTarget.set(0.1, 2.85, -1.4), 1 - Math.exp(-3 * dt));
+    this.camCurrentLook.lerp(_lookTarget.set(0.05, 2.65, -1.6), 1 - Math.exp(-3 * dt));
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camCurrentLook);
   }
@@ -1510,12 +1750,12 @@ export class GameEngine {
     this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     this.stamina = Math.min(100, this.stamina + dt * 16);
 
-    // Hit flash decay
+    // Hit flash decay (restores clean cel-shaded 3D materials)
     if (this.playerHitFlash > 0) {
       this.playerHitFlash -= dt;
       for (const m of this.aranel.hitFlashMaterials) {
-        m.emissive.setHex(this.playerHitFlash > 0 ? 0xff4444 : 0x000000);
-        m.emissiveIntensity = this.playerHitFlash > 0 ? 0.85 : 0;
+        m.emissive.setHex(this.playerHitFlash > 0 ? 0xff4c4c : 0x000000);
+        m.emissiveIntensity = this.playerHitFlash > 0 ? 0.9 : this.aranel.baseEmissiveIntensity;
       }
     }
 
@@ -1642,14 +1882,41 @@ export class GameEngine {
       }
     }
 
-    // Animate Aranel rig (gait synced to horizontal speed, crouch posture, squash-stretch, sword swing)
+    // Animate Aranel 3D rig (gait, crouch posture, squash-stretch, 3D sword combo, 3D staff shooting!)
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.playerGait += horizSpeed * dt * 1.9;
     const walkAmp = Math.min(1, horizSpeed / 6) * (this.isGrounded ? 0.65 : 0.15);
 
     this.aranel.leftLeg.rotation.x = Math.sin(this.playerGait) * walkAmp;
     this.aranel.rightLeg.rotation.x = -Math.sin(this.playerGait) * walkAmp;
-    this.aranel.leftArm.rotation.x = -Math.sin(this.playerGait) * walkAmp * 0.55 - 0.18;
+
+    // Dynamic 3D staff aiming & spell-shooting thrust on Aranel's left arm + crystal flare!
+    this.staffCastAnimTimer = Math.max(0, this.staffCastAnimTimer - dt);
+    if (this.staffCastAnimTimer > 0) {
+      const castProgress = this.staffCastAnimTimer / 0.36;
+      const thrust = Math.sin(castProgress * Math.PI);
+      this.aranel.leftArm.rotation.x = THREE.MathUtils.lerp(-0.22, -1.58, thrust);
+      this.aranel.leftArm.rotation.z = THREE.MathUtils.lerp(0.14, -0.12, thrust);
+      this.aranel.bodyGroup.rotation.y = THREE.MathUtils.lerp(0, -0.34, thrust);
+      if (this.aranel.staffCrystal) {
+        this.aranel.staffCrystal.scale.setScalar(1 + thrust * 0.55);
+      }
+    } else {
+      this.aranel.leftArm.rotation.x = THREE.MathUtils.lerp(
+        this.aranel.leftArm.rotation.x,
+        -Math.sin(this.playerGait) * walkAmp * 0.55 - 0.22,
+        1 - Math.exp(-14 * dt)
+      );
+      this.aranel.leftArm.rotation.z = THREE.MathUtils.lerp(
+        this.aranel.leftArm.rotation.z,
+        0.14,
+        1 - Math.exp(-12 * dt)
+      );
+      if (this.aranel.staffCrystal) {
+        this.aranel.staffCrystal.scale.setScalar(1);
+        this.aranel.staffCrystal.rotation.y += dt * 1.8;
+      }
+    }
 
     // Squash & crouch interpolation
     const dampScale = 1 - Math.exp(-13 * dt);
@@ -1659,22 +1926,24 @@ export class GameEngine {
       ? -0.14
       : Math.abs(Math.sin(this.playerGait)) * walkAmp * 0.08;
 
-    // Sword swing animation + slash arc visibility
+    // Dynamic 3D sword swing combo + torso twist + luminous slash arc visibility
     if (this.aranel.slashArc) {
       const mat = this.aranel.slashArc.material as THREE.MeshBasicMaterial;
       if (this.attackState === 'active') {
         this.aranel.rightArm.rotation.x = -1.65;
         this.aranel.rightArm.rotation.y = this.comboStep % 2 === 0 ? 1.15 : -1.15;
+        this.aranel.bodyGroup.rotation.y = this.comboStep % 2 === 0 ? 0.42 : -0.42;
         mat.opacity = 0.82;
         this.aranel.slashArc.rotation.y = this.comboStep % 2 === 0 ? -0.5 : 0.5;
       } else if (this.attackState === 'windup') {
         this.aranel.rightArm.rotation.x = -2.2;
         this.aranel.rightArm.rotation.y = 0.6;
+        this.aranel.bodyGroup.rotation.y = -0.28;
         mat.opacity = 0;
       } else {
         this.aranel.rightArm.rotation.x = THREE.MathUtils.lerp(
           this.aranel.rightArm.rotation.x,
-          Math.sin(this.playerGait) * walkAmp * 0.5 - 0.12,
+          Math.sin(this.playerGait) * walkAmp * 0.5 - 0.14,
           1 - Math.exp(-15 * dt)
         );
         this.aranel.rightArm.rotation.y = THREE.MathUtils.lerp(
@@ -1682,6 +1951,13 @@ export class GameEngine {
           0,
           1 - Math.exp(-15 * dt)
         );
+        if (this.staffCastAnimTimer <= 0) {
+          this.aranel.bodyGroup.rotation.y = THREE.MathUtils.lerp(
+            this.aranel.bodyGroup.rotation.y,
+            0,
+            1 - Math.exp(-14 * dt)
+          );
+        }
         mat.opacity = Math.max(0, mat.opacity - dt * 8);
       }
     }
@@ -1812,7 +2088,7 @@ export class GameEngine {
       this.drevonHitFlash -= dt;
       for (const m of this.drevon.hitFlashMaterials) {
         m.emissive.setHex(this.drevonHitFlash > 0 ? 0xffffff : 0x000000);
-        m.emissiveIntensity = this.drevonHitFlash > 0 ? 0.9 : 0;
+        m.emissiveIntensity = this.drevonHitFlash > 0 ? 0.85 : this.drevon.baseEmissiveIntensity;
       }
     }
 
@@ -1916,7 +2192,7 @@ export class GameEngine {
         g.hitFlash -= dt;
         for (const m of g.rig.hitFlashMaterials) {
           m.emissive.setHex(g.hitFlash > 0 ? 0xffffff : 0x000000);
-          m.emissiveIntensity = g.hitFlash > 0 ? 0.9 : 0;
+          m.emissiveIntensity = g.hitFlash > 0 ? 0.9 : g.rig.baseEmissiveIntensity;
         }
       }
 

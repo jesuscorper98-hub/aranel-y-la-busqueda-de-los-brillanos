@@ -118,8 +118,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </h1>
           </div>
 
-          {/* Lower action cluster positioned over calm foreground ground */}
-          <div className="relative z-10 flex flex-col items-center gap-3 pb-1">
+          {/* Lower action cluster positioned cleanly without control hints */}
+          <div className="relative z-10 flex flex-col items-center pb-2">
             <button
               type="button"
               data-start="true"
@@ -134,12 +134,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             >
               EMPEZAR PARTIDA
             </button>
-
-            <p className="text-xs sm:text-sm text-[#e6dfd1]/90 hud-text-shadow tracking-wide">
-              {deviceKind === 'desktop'
-                ? 'WASD Mover · Ratón Cámara · Clic Espada / Báculo · Espacio Saltar · C Agacharse · P Pausa'
-                : 'Joysticks Táctiles · ZR Espada · X Saltar · ○ Agacharse · □ Báculo · OPTIONS Pausa'}
-            </p>
           </div>
         </>
       ) : (

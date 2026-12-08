@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   clampBrightness,
   computeAttackDamage,
+  computeChromaKeyPixel,
   computeExposureFromBrightness,
   computeMovementSpeed,
   detectDeviceProfile,
@@ -12,6 +13,7 @@ import {
   isAct1ObjectiveComplete,
   isLandscapeOrientation,
   parseSaveData,
+  resolveAdaptiveQualityProfile,
   serializeSaveData,
   shouldShowTouchControls,
   shouldTriggerPrologueTwist,
@@ -99,3 +101,41 @@ test('save serialization round-trips valid data and rejects malformed payloads',
   assert.equal(parseSaveData('not-json'), null);
   assert.equal(parseSaveData(JSON.stringify({ version: 99 })), null);
 });
+
+test('adaptive 4K quality profile scales cleanly across desktop, tablet, mobile, and software WebGL', () => {
+  const desktop = resolveAdaptiveQualityProfile('desktop', false, 2);
+  const tablet = resolveAdaptiveQualityProfile('tablet', false, 2);
+  const mobile = resolveAdaptiveQualityProfile('mobile', false, 3);
+  const softGl = resolveAdaptiveQualityProfile('desktop', true, 2);
+
+  assert.equal(desktop.tier, 'ultra4k');
+  assert.equal(desktop.maxSpriteSize, 2048);
+  assert.equal(desktop.enableShadows, true);
+  assert.ok(desktop.grassCount > tablet.grassCount);
+  assert.ok(tablet.grassCount > mobile.grassCount);
+  assert.equal(tablet.tier, 'balancedHD');
+  assert.equal(mobile.tier, 'smoothHD');
+  assert.equal(softGl.pixelRatio, 1);
+  assert.equal(softGl.enableShadows, false);
+});
+
+test('chroma-key pixel extraction strips neon magenta/green backgrounds while preserving hero colors', () => {
+  // Pure neon magenta background -> fully transparent
+  const magBg = computeChromaKeyPixel(255, 0, 255, 'magenta');
+  assert.equal(magBg.a, 0);
+
+  // Aranel crimson coat & golden hair -> fully opaque
+  assert.equal(computeChromaKeyPixel(175, 28, 34, 'magenta').a, 255);
+  assert.equal(computeChromaKeyPixel(214, 176, 82, 'magenta').a, 255);
+  // Tree lush green foliage -> fully opaque on magenta key
+  assert.equal(computeChromaKeyPixel(62, 134, 54, 'magenta').a, 255);
+
+  // Pure neon green background for Drevon -> fully transparent
+  const greenBg = computeChromaKeyPixel(0, 255, 0, 'green');
+  assert.equal(greenBg.a, 0);
+
+  // Drevon violet lightning & crimson wings -> fully opaque on green key
+  assert.equal(computeChromaKeyPixel(208, 120, 255, 'green').a, 255);
+  assert.equal(computeChromaKeyPixel(168, 48, 42, 'green').a, 255);
+});
+

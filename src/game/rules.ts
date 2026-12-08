@@ -280,3 +280,135 @@ export function persistStoredSettings(settings: GameSettings): void {
     // Ignore private browsing quota errors
   }
 }
+
+export type QualityTier = 'ultra4k' | 'balancedHD' | 'smoothHD';
+
+export interface AdaptiveQualityProfile {
+  tier: QualityTier;
+  pixelRatio: number;
+  maxSpriteSize: number;
+  anisotropyCap: number;
+  grassCount: number;
+  fireflyCount: number;
+  enableShadows: boolean;
+  shadowMapSize: number;
+}
+
+/**
+ * Deterministic Adaptive 4K Quality selector:
+ * - Desktop with GPU -> Ultra 4K crisp sprites, high pixel ratio, dense wind-swaying grass & soft shadows
+ * - Tablet / iPad with GPU -> Balanced HD crisp sprites & smooth 60fps budgets
+ * - Mobile or Software WebGL -> Smooth HD preserving identical visual layout and art fidelity
+ */
+export function resolveAdaptiveQualityProfile(
+  deviceKind: DeviceKind,
+  isSoftwareGl: boolean,
+  rawDevicePixelRatio = 1
+): AdaptiveQualityProfile {
+  const safeDpr = Number.isFinite(rawDevicePixelRatio) && rawDevicePixelRatio > 0 ? rawDevicePixelRatio : 1;
+
+  if (isSoftwareGl) {
+    return {
+      tier: 'smoothHD',
+      pixelRatio: 1,
+      maxSpriteSize: 1024,
+      anisotropyCap: 4,
+      grassCount: 220,
+      fireflyCount: 48,
+      enableShadows: false,
+      shadowMapSize: 512,
+    };
+  }
+
+  if (deviceKind === 'desktop') {
+    return {
+      tier: 'ultra4k',
+      pixelRatio: Math.min(safeDpr, 2),
+      maxSpriteSize: 2048,
+      anisotropyCap: 16,
+      grassCount: 520,
+      fireflyCount: 110,
+      enableShadows: true,
+      shadowMapSize: 2048,
+    };
+  }
+
+  if (deviceKind === 'tablet') {
+    return {
+      tier: 'balancedHD',
+      pixelRatio: Math.min(safeDpr, 1.65),
+      maxSpriteSize: 1536,
+      anisotropyCap: 8,
+      grassCount: 340,
+      fireflyCount: 72,
+      enableShadows: true,
+      shadowMapSize: 1024,
+    };
+  }
+
+  return {
+    tier: 'smoothHD',
+    pixelRatio: Math.min(safeDpr, 1.35),
+    maxSpriteSize: 1024,
+    anisotropyCap: 4,
+    grassCount: 240,
+    fireflyCount: 52,
+    enableShadows: false,
+    shadowMapSize: 512,
+  };
+}
+
+export type ChromaKeyMode = 'magenta' | 'green';
+
+export interface ChromaPixelResult {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+/**
+ * Pure per-pixel Chroma-Key + Edge Spill Suppression math for ultra-crisp HD-2D sprite cutouts.
+ * Removes outer backgrounds AND enclosed pockets (between legs, branches, wings) with anti-aliased edges.
+ */
+export function computeChromaKeyPixel(
+  r: number,
+  g: number,
+  b: number,
+  mode: ChromaKeyMode
+): ChromaPixelResult {
+  if (mode === 'magenta') {
+    // Pure neon magenta (#FF00FF) has high min(r, b) and near-zero g
+    const keyScore = Math.min(r, b) - g;
+    if (keyScore >= 96) {
+      return { r, g, b, a: 0 };
+    }
+    if (keyScore > 34) {
+      const t = (96 - keyScore) / 62;
+      const alpha = Math.round(t * t * 255);
+      // Suppress magenta halo spill along semi-transparent edges
+      const spill = 1 - t;
+      const targetNeutral = Math.min(255, g + 26);
+      const nr = Math.round(r * (1 - spill * 0.65) + targetNeutral * (spill * 0.65));
+      const nb = Math.round(b * (1 - spill * 0.65) + targetNeutral * (spill * 0.65));
+      return { r: nr, g, b: nb, a: alpha };
+    }
+    return { r, g, b, a: 255 };
+  }
+
+  // Green chroma-key (#00FF00) for Drevon (preserves violet-magenta lightning 100% untouched)
+  const maxRB = Math.max(r, b);
+  const keyScore = g - maxRB;
+  if (keyScore >= 86) {
+    return { r, g, b, a: 0 };
+  }
+  if (keyScore > 26) {
+    const t = (86 - keyScore) / 60;
+    const alpha = Math.round(t * t * 255);
+    // Neutralize green fringe spill on dark wing bones & violet lightning edges
+    const ng = Math.min(g, Math.round(maxRB + 8 * t));
+    return { r, g: ng, b, a: alpha };
+  }
+  return { r, g, b, a: 255 };
+}
+
