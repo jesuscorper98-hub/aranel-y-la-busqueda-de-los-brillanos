@@ -1,0 +1,6 @@
+{
+  "name": "Aranel y la Búsqueda de los Brillanos",
+  "description": "Aventura de acción y exploración 3D en tercera persona inspirada en la fantasía épica: acompaña a Aranel y Nadia en el prólogo contra Drevon y el despertar del Acto I.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

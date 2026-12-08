@@ -1,0 +1,307 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameHUD } from './components/GameHUD';
+import { OrientationGuard } from './components/OrientationGuard';
+import { OutcomeModal } from './components/OutcomeModal';
+import { PauseModal } from './components/PauseModal';
+import { TitleOverlay } from './components/TitleOverlay';
+import { TouchControls } from './components/TouchControls';
+import { GameEngine } from './game/GameEngine';
+import {
+  DEFAULT_SETTINGS,
+  detectDeviceProfile,
+  isLandscapeOrientation,
+  loadSavedGame,
+  loadStoredSettings,
+  persistSavedGame,
+  persistStoredSettings,
+  shouldShowTouchControls,
+} from './game/rules';
+import type {
+  ActionButtonName,
+  DeviceKind,
+  GameSettings,
+  HudSnapshot,
+  SaveData,
+  TouchInputState,
+} from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  worldId: 'sanctuary',
+  paused: false,
+  playerHp: 100,
+  playerMaxHp: 100,
+  stamina: 100,
+  brillanos: 0,
+  act1BrillanosTarget: 5,
+  act1BrillanosCollected: 0,
+  defeatedEnemies: 0,
+  act1EnemiesTarget: 4,
+  act1EnemiesDefeated: 0,
+  isCrouching: false,
+  isLockedOn: false,
+  activeWeapon: 'sword',
+  drevonHp: 180,
+  drevonMaxHp: 180,
+  showBossBar: false,
+  nadiaPresent: true,
+  objectiveTitle: '',
+  objectiveDetail: '',
+  subtitle: null,
+  blackFadeOpacity: 0,
+  narrativeOverlayText: '',
+  canSkipCinematic: false,
+  elapsedSeconds: 0,
+  damageTaken: 0,
+};
+
+function requestSafeLandscapeLock(): void {
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (mode: string) => Promise<void>;
+    };
+    if (orientation && typeof orientation.lock === 'function') {
+      orientation.lock('landscape').catch(() => {
+        // Safely ignored on desktop or browsers restricting orientation lock outside fullscreen
+      });
+    }
+  } catch {
+    // Ignore unsupported environments
+  }
+}
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+
+  const [settings, setSettings] = useState<GameSettings>(() => loadStoredSettings());
+  const [savedGame, setSavedGame] = useState<SaveData | null>(() => loadSavedGame());
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [isLandscape, setIsLandscape] = useState<boolean>(() =>
+    isLandscapeOrientation(window.innerWidth, window.innerHeight)
+  );
+  const [deviceKind, setDeviceKind] = useState<DeviceKind>(() =>
+    detectDeviceProfile(
+      window.innerWidth,
+      window.innerHeight,
+      navigator.maxTouchPoints ?? 0,
+      window.matchMedia?.('(pointer: coarse)').matches ?? false
+    )
+  );
+
+  const initialSettingsRef = useRef<GameSettings>(settings);
+
+  // Real-time viewport orientation & device kind listener
+  useEffect(() => {
+    const evaluateViewport = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const landscape = isLandscapeOrientation(w, h);
+      setIsLandscape(landscape);
+      setDeviceKind(
+        detectDeviceProfile(
+          w,
+          h,
+          navigator.maxTouchPoints ?? 0,
+          window.matchMedia?.('(pointer: coarse)').matches ?? false
+        )
+      );
+      engineRef.current?.setOrientationBlocked(!landscape);
+    };
+
+    evaluateViewport();
+    window.addEventListener('resize', evaluateViewport);
+    window.addEventListener('orientationchange', evaluateViewport);
+    return () => {
+      window.removeEventListener('resize', evaluateViewport);
+      window.removeEventListener('orientationchange', evaluateViewport);
+    };
+  }, []);
+
+  // Mount Three.js engine once in isolated container
+  useEffect(() => {
+    const mountEl = canvasMountRef.current;
+    if (!mountEl) return;
+
+    const engine = new GameEngine(mountEl, initialSettingsRef.current, (snapshot) => {
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    engine.setOrientationBlocked(!isLandscapeOrientation(window.innerWidth, window.innerHeight));
+
+    // Support ?autostart=1 for immediate gameplay entry
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      engine.startNewGame(true);
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handleChangeSettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    persistStoredSettings(next);
+    engineRef.current?.setSettings(next);
+  }, []);
+
+  const handleRequestLandscape = useCallback(() => {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement
+          .requestFullscreen()
+          .then(() => requestSafeLandscapeLock())
+          .catch(() => requestSafeLandscapeLock());
+      } else {
+        requestSafeLandscapeLock();
+      }
+    } catch {
+      requestSafeLandscapeLock();
+    }
+  }, []);
+
+  const handleStartNewGame = useCallback(() => {
+    requestSafeLandscapeLock();
+    engineRef.current?.startNewGame(false);
+  }, []);
+
+  const handleLoadGame = useCallback((save: SaveData) => {
+    requestSafeLandscapeLock();
+    if (save.settings) {
+      const merged = { ...DEFAULT_SETTINGS, ...save.settings };
+      setSettings(merged);
+      persistStoredSettings(merged);
+      engineRef.current?.setSettings(merged);
+    }
+    engineRef.current?.loadFromSave(save);
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    const nextPaused = !hud.paused;
+    engineRef.current?.setPaused(nextPaused);
+  }, [hud.paused]);
+
+  const handleToggleMusic = useCallback(() => {
+    handleChangeSettings({ ...settings, musicEnabled: !settings.musicEnabled });
+  }, [settings, handleChangeSettings]);
+
+  const handleSaveGame = useCallback((): boolean => {
+    const snap = engineRef.current?.createSaveSnapshot();
+    if (!snap) return false;
+    const ok = persistSavedGame(snap);
+    if (ok) {
+      setSavedGame(snap);
+    }
+    return ok;
+  }, []);
+
+  const handleExitToMenu = useCallback(() => {
+    setSavedGame(loadSavedGame());
+    engineRef.current?.enterTitleScene();
+  }, []);
+
+  const handleRetry = useCallback(() => {
+    engineRef.current?.startNewGame(true);
+  }, []);
+
+  const handleContinueExploring = useCallback(() => {
+    engineRef.current?.continueExploringAct1();
+  }, []);
+
+  const handleSkipCinematic = useCallback(() => {
+    engineRef.current?.skipActiveCinematic();
+  }, []);
+
+  const handleTouchJoystick = useCallback((partial: Partial<TouchInputState>) => {
+    engineRef.current?.setTouchInput(partial);
+  }, []);
+
+  const handleTouchAction = useCallback((action: ActionButtonName) => {
+    engineRef.current?.triggerAction(action);
+  }, []);
+
+  const touchControlsActive =
+    shouldShowTouchControls(deviceKind, settings.forceTouchControls) &&
+    (hud.phase === 'prologue_battle' || hud.phase === 'act1_playing') &&
+    !hud.paused &&
+    isLandscape;
+
+  const currentActNumber = hud.worldId === 'alba' ? 1 : 0;
+
+  return (
+    <main className="relative h-screen w-screen overflow-hidden bg-[#0d1117]">
+      {/* Dedicated isolated WebGL canvas host */}
+      <div
+        ref={canvasMountRef}
+        data-testid="game-viewport"
+        className="fixed inset-0 h-full w-full"
+      />
+
+      {/* Title Screen & Pre-Game Save/Settings Flow */}
+      <TitleOverlay
+        visible={hud.phase === 'title' && isLandscape}
+        savedGame={savedGame}
+        settings={settings}
+        deviceKind={deviceKind}
+        onChangeSettings={handleChangeSettings}
+        onStartNewGame={handleStartNewGame}
+        onLoadGame={handleLoadGame}
+        onRequestLandscapeLock={requestSafeLandscapeLock}
+      />
+
+      {/* Active Gameplay & Cinematic HUD */}
+      <GameHUD
+        hud={hud}
+        settings={settings}
+        showTouchControls={touchControlsActive}
+        onTogglePause={handleTogglePause}
+        onToggleMusic={handleToggleMusic}
+        onSkipCinematic={handleSkipCinematic}
+      />
+
+      {/* Adaptive Mobile / iPad Landscape Touch Controls */}
+      <TouchControls
+        visible={touchControlsActive}
+        deviceKind={deviceKind}
+        isCrouching={hud.isCrouching}
+        isLockedOn={hud.isLockedOn}
+        onJoystickChange={handleTouchJoystick}
+        onAction={handleTouchAction}
+        onOpenOptions={() => engineRef.current?.setPaused(true)}
+      />
+
+      {/* Pause / OPTIONS Modal */}
+      <PauseModal
+        visible={hud.paused && isLandscape}
+        settings={settings}
+        showTouchControls={shouldShowTouchControls(deviceKind, settings.forceTouchControls)}
+        currentActNumber={currentActNumber}
+        onResume={() => engineRef.current?.setPaused(false)}
+        onSaveGame={handleSaveGame}
+        onChangeSettings={handleChangeSettings}
+        onExitToMenu={handleExitToMenu}
+      />
+
+      {/* Outcome Modal (Defeat / Act I Complete) */}
+      <OutcomeModal
+        hud={hud}
+        onRetry={handleRetry}
+        onContinueExploring={handleContinueExploring}
+        onExitToMenu={handleExitToMenu}
+      />
+
+      {/* Mandatory Landscape Orientation Guard */}
+      <OrientationGuard
+        visible={!isLandscape}
+        onRequestLandscape={handleRequestLandscape}
+      />
+    </main>
+  );
+}

@@ -1,0 +1,2349 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GameAudio } from './audio';
+import {
+  createAncientArchway,
+  createAranelRig,
+  createBrillanoMesh,
+  createBrillanoShrine,
+  createDrevonRig,
+  createGoblinRig,
+  createNadiaRig,
+  createStylizedTree,
+  type DrevonRig,
+  type GoblinRig,
+  type HumanoidRig,
+} from './models';
+import {
+  DEFAULT_SETTINGS,
+  computeAttackDamage,
+  computeExposureFromBrightness,
+  computeMovementSpeed,
+  groundHeightAt,
+  isAct1ObjectiveComplete,
+  shouldTriggerPrologueTwist,
+} from './rules';
+import { createProceduralTextures, type ProceduralTextures } from './textures';
+import type {
+  ActionButtonName,
+  GamePhase,
+  GameSettings,
+  HudSnapshot,
+  SaveData,
+  SubtitleState,
+  TouchInputState,
+  WorldId,
+} from './types';
+
+interface GoblinEntity {
+  id: number;
+  variant: 'chaser' | 'ranged' | 'brute';
+  rig: GoblinRig;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  state: 'idle' | 'approach' | 'windup' | 'attack' | 'recover' | 'ko';
+  stateTimer: number;
+  hitFlash: number;
+  koTimer: number;
+  gaitPhase: number;
+}
+
+interface BrillanoEntity {
+  id: number;
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  collected: boolean;
+  phaseOffset: number;
+}
+
+interface ProjectileEntity {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  fromPlayer: boolean;
+  damage: number;
+  life: number;
+}
+
+interface ParticleSlot {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  scale: number;
+  color: THREE.Color;
+}
+
+const MAX_PARTICLES = 84;
+const PLAYABLE_RADIUS_SANCTUARY = 29;
+const PLAYABLE_RADIUS_ALBA = 36;
+
+// Reusable scratch math objects (Zero GC inside render loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _lookTarget = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _quat = new THREE.Quaternion();
+const _scaleVec = new THREE.Vector3();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class GameEngine {
+  private container: HTMLElement;
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: ProceduralTextures;
+  private audio: GameAudio;
+  private isSoftwareGl: boolean;
+
+  // Lights
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+
+  // World containers
+  private worldGroup = new THREE.Group();
+  private sanctuaryWorld = new THREE.Group();
+  private albaWorld = new THREE.Group();
+  private actorGroup = new THREE.Group();
+  private fxGroup = new THREE.Group();
+
+  // Main characters
+  private aranel: HumanoidRig;
+  private nadia: HumanoidRig;
+  private drevon: DrevonRig;
+
+  // Pooled particles
+  private particleMesh: THREE.InstancedMesh;
+  private particles: ParticleSlot[] = [];
+  private particleCursor = 0;
+
+  // Dynamic entities
+  private goblins: GoblinEntity[] = [];
+  private brillanos: BrillanoEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
+  private nextEntityId = 1;
+
+  // State machine
+  private phase: GamePhase = 'title';
+  private worldId: WorldId = 'sanctuary';
+  private paused = false;
+  private orientationBlocked = false;
+  private settings: GameSettings = { ...DEFAULT_SETTINGS };
+
+  // Player state
+  private playerPos = new THREE.Vector3(0, 0, 7);
+  private playerVel = new THREE.Vector3();
+  private playerYaw = Math.PI;
+  private playerHp = 100;
+  private playerMaxHp = 100;
+  private stamina = 100;
+  private isGrounded = true;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private isCrouching = false;
+  private isLockedOn = false;
+  private activeWeapon: 'sword' | 'staff' = 'sword';
+  private attackState: 'none' | 'windup' | 'active' | 'recover' = 'none';
+  private attackTimer = 0;
+  private comboStep = 0;
+  private comboResetTimer = 0;
+  private attackHitSet = new Set<number>();
+  private staffCooldown = 0;
+  private specialCooldown = 0;
+  private playerHitFlash = 0;
+  private playerInvuln = 0;
+  private playerSquash = new THREE.Vector3(1, 1, 1);
+  private playerGait = 0;
+
+  // Nadia companion state
+  private nadiaPos = new THREE.Vector3(-2.6, 0, 5.5);
+  private nadiaYaw = Math.PI * 0.85;
+  private nadiaPresent = true;
+  private nadiaAttackTimer = 0;
+  private nadiaGait = 0;
+  private nadiaBanterTimer = 6;
+
+  // Drevon boss state
+  private drevonPos = new THREE.Vector3(0, 4.2, -10.5);
+  private drevonYaw = 0;
+  private drevonHp = 180;
+  private drevonMaxHp = 180;
+  private drevonPresent = true;
+  private drevonState: 'hover' | 'telegraph_slam' | 'slam' | 'bolt' | 'recover' = 'hover';
+  private drevonStateTimer = 2.2;
+  private drevonHitFlash = 0;
+  private drevonHoverBase = new THREE.Vector3(0, 2.2, -6);
+
+  // Progression & stats
+  private brillanosCount = 0;
+  private act1BrillanosCollected = 0;
+  private act1BrillanosTarget = 5;
+  private defeatedEnemies = 0;
+  private act1EnemiesDefeated = 0;
+  private act1EnemiesTarget = 4;
+  private elapsedSeconds = 0;
+  private damageTaken = 0;
+
+  // Cinematics & subtitles
+  private cinematicTimer = 0;
+  private subtitle: SubtitleState | null = null;
+  private subtitleTimeout = 0;
+  private blackFadeOpacity = 0;
+  private narrativeOverlayText = '';
+
+  // Camera rig
+  private camYaw = 0;
+  private camPitch = 0.28;
+  private camDist = 8.4;
+  private camCurrentPos = new THREE.Vector3(0, 5, 16);
+  private camCurrentLook = new THREE.Vector3(0, 1.5, 0);
+  private trauma = 0;
+  private hitstopTimer = 0;
+
+  // Input state
+  private keys = new Set<string>();
+  private touchInput: TouchInputState = { moveX: 0, moveY: 0, lookX: 0, lookY: 0 };
+  private isMouseDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Loop & lifecycle
+  private frameId = 0;
+  private lastTimeMs = performance.now();
+  private hudEmitAcc = 0;
+  private disposed = false;
+  private resizeObserver: ResizeObserver;
+
+  constructor(
+    container: HTMLElement,
+    initialSettings: GameSettings,
+    onHudUpdate: (snapshot: HudSnapshot) => void
+  ) {
+    this.container = container;
+    this.settings = { ...initialSettings };
+    this.onHudUpdate = onHudUpdate;
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.audio = new GameAudio();
+    this.audio.setEnabled(this.settings.musicEnabled);
+
+    // Renderer setup
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = computeExposureFromBrightness(this.settings.brightness);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const width = Math.max(container.clientWidth, 320);
+    const height = Math.max(container.clientHeight, 200);
+    this.renderer.setSize(width, height);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    // Scene & Camera
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x5584b8);
+    this.scene.fog = new THREE.FogExp2(0x6c96c2, 0.0115);
+
+    this.camera = new THREE.PerspectiveCamera(54, width / height, 0.15, 220);
+
+    // Mandatory studio PBR environment reflections (RoomEnvironment)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Balanced warm/cool 3-point outdoor lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0x9ed4ff, 0x3b5836, 0.76);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffe9c4, 1.72);
+    this.sunLight.position.set(24, 34, 18);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const d = 34;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 96;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.scene.add(this.sunLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x88b8ff, 0.65);
+    this.rimLight.position.set(-20, 14, -22);
+    this.scene.add(this.rimLight);
+
+    // Procedural textures
+    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+
+    // Build both outdoor worlds
+    this.scene.add(this.worldGroup, this.actorGroup, this.fxGroup);
+    this.buildSanctuaryWorld();
+    this.buildAlbaWorld();
+    this.worldGroup.add(this.sanctuaryWorld, this.albaWorld);
+    this.albaWorld.visible = false;
+
+    // Build primary characters
+    this.aranel = createAranelRig(this.textures);
+    this.nadia = createNadiaRig(this.textures);
+    this.drevon = createDrevonRig(this.textures);
+    this.actorGroup.add(this.aranel.root, this.nadia.root, this.drevon.root);
+
+    // Build pooled particle InstancedMesh
+    const pGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, MAX_PARTICLES);
+    this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleMesh.frustumCulled = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.push({
+        active: false,
+        pos: new THREE.Vector3(0, -100, 0),
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 1,
+        scale: 0,
+        color: new THREE.Color(0xffffff),
+      });
+      _mat4.makeScale(0, 0, 0);
+      this.particleMesh.setMatrixAt(i, _mat4);
+      this.particleMesh.setColorAt(i, new THREE.Color(0xffffff));
+    }
+    this.fxGroup.add(this.particleMesh);
+
+    // Stage initial Title Screen diorama
+    this.enterTitleScene();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Bind input & resize listeners
+    this.bindEvents();
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    this.emitHud();
+    this.lastTimeMs = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  private buildTerrainMesh(worldId: WorldId): THREE.Mesh {
+    const size = 160;
+    const segments = 52;
+    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, groundHeightAt(x, z, worldId));
+    }
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: worldId === 'sanctuary' ? this.textures.grassSanctuaryMap : this.textures.grassAlbaMap,
+      bumpMap: this.textures.grassBumpMap,
+      bumpScale: 0.08,
+      roughness: 0.9,
+      metalness: 0.02,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildSanctuaryWorld(): void {
+    this.sanctuaryWorld.add(this.buildTerrainMesh('sanctuary'));
+
+    // Central carved stone plaza disc (offset Y >= 0.025 to prevent Z-fighting)
+    const plazaMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.stoneMap,
+      bumpMap: this.textures.stoneBumpMap,
+      bumpScale: 0.06,
+      roughness: 0.82,
+    });
+    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 12.2, 0.12, 24), plazaMat);
+    plaza.position.y = 0.04;
+    plaza.receiveShadow = true;
+    this.sanctuaryWorld.add(plaza);
+
+    // Ornate Brillanos Shrine Altar in the center-north
+    const shrine = createBrillanoShrine(this.textures);
+    shrine.position.set(0, groundHeightAt(0, -1.5, 'sanctuary'), -1.5);
+    this.sanctuaryWorld.add(shrine);
+
+    // Iconic tall stone archway landmark framing the vista behind the altar
+    const arch = createAncientArchway(this.textures);
+    arch.position.set(0, groundHeightAt(0, -17.5, 'sanctuary'), -17.5);
+    this.sanctuaryWorld.add(arch);
+
+    // Flanking mossy stone pillars around the sanctuary circle
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.stoneMap,
+      roughness: 0.85,
+    });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.4;
+      const r = 14.5;
+      const px = Math.cos(ang) * r;
+      const pz = Math.sin(ang) * r;
+      const h = 3.2 + (i % 2) * 1.4;
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.68, h, 8), pillarMat);
+      pillar.position.set(px, groundHeightAt(px, pz, 'sanctuary') + h * 0.5, pz);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      this.sanctuaryWorld.add(pillar);
+    }
+
+    // Perimeter stylized forest grove + boulders
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c6472, roughness: 0.9, flatShading: true });
+    for (let i = 0; i < 34; i++) {
+      const ang = (i / 34) * Math.PI * 2;
+      const dist = 25 + (i % 3) * 6.5;
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      const tree = createStylizedTree(0.92 + (i % 4) * 0.16, false);
+      tree.position.set(x, groundHeightAt(x, z, 'sanctuary'), z);
+      tree.rotation.y = i * 1.1;
+      this.sanctuaryWorld.add(tree);
+
+      if (i % 2 === 0) {
+        const bx = Math.cos(ang + 0.08) * (dist - 3.5);
+        const bz = Math.sin(ang + 0.08) * (dist - 3.5);
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + (i % 3) * 0.45, 0), rockMat);
+        rock.scale.set(1.2, 0.78, 1.0);
+        rock.position.set(bx, groundHeightAt(bx, bz, 'sanctuary') + 0.55, bz);
+        rock.rotation.set(0.2, i, 0.1);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        this.sanctuaryWorld.add(rock);
+      }
+    }
+  }
+
+  private buildAlbaWorld(): void {
+    this.albaWorld.add(this.buildTerrainMesh('alba'));
+
+    // Curved stone stepping trail leading north toward the Ancient Watchtower Arch
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.textures.stoneMap,
+      bumpMap: this.textures.stoneBumpMap,
+      bumpScale: 0.08,
+      roughness: 0.84,
+    });
+    for (let i = 0; i < 12; i++) {
+      const t = i / 11;
+      const z = 12 - t * 32;
+      const x = Math.sin(t * Math.PI * 1.4) * 3.8;
+      const slab = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.5, 0.14, 7), stoneMat);
+      slab.position.set(x, groundHeightAt(x, z, 'alba') + 0.04, z);
+      slab.rotation.y = i * 0.7;
+      slab.receiveShadow = true;
+      this.albaWorld.add(slab);
+    }
+
+    // Tall Dawn Monument Archway + Campaign Runestone Monolith on the northern rise
+    const arch = createAncientArchway(this.textures);
+    arch.position.set(0, groundHeightAt(0, -23, 'alba'), -23);
+    this.albaWorld.add(arch);
+
+    const monolithGroup = new THREE.Group();
+    const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.4, 0.75), stoneMat);
+    monolith.position.y = 2.2;
+    monolith.castShadow = true;
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd662,
+        emissive: 0xd98a12,
+        emissiveIntensity: 1.4,
+        roughness: 0.15,
+      })
+    );
+    gem.position.y = 5.1;
+    monolithGroup.add(monolith, gem);
+    monolithGroup.position.set(7.5, groundHeightAt(7.5, -14, 'alba'), -14);
+    this.albaWorld.add(monolithGroup);
+
+    // Golden-dawn stylized forest ring & boulders
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6f685d, roughness: 0.88, flatShading: true });
+    for (let i = 0; i < 38; i++) {
+      const ang = (i / 38) * Math.PI * 2;
+      const dist = 28 + (i % 4) * 5.8;
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      const tree = createStylizedTree(0.95 + (i % 3) * 0.2, true);
+      tree.position.set(x, groundHeightAt(x, z, 'alba'), z);
+      tree.rotation.y = i * 0.9;
+      this.albaWorld.add(tree);
+
+      if (i % 3 === 0) {
+        const rx = Math.cos(ang + 0.1) * (dist - 6);
+        const rz = Math.sin(ang + 0.1) * (dist - 6);
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3 + (i % 3) * 0.4, 0), rockMat);
+        rock.scale.set(1.3, 0.75, 1.1);
+        rock.position.set(rx, groundHeightAt(rx, rz, 'alba') + 0.55, rz);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        this.albaWorld.add(rock);
+      }
+    }
+  }
+
+  private setWorldTheme(worldId: WorldId): void {
+    this.worldId = worldId;
+    this.sanctuaryWorld.visible = worldId === 'sanctuary';
+    this.albaWorld.visible = worldId === 'alba';
+
+    if (worldId === 'sanctuary') {
+      this.scene.background = new THREE.Color(0x5282b8);
+      this.scene.fog = new THREE.FogExp2(0x6b95c2, 0.011);
+      this.sunLight.color.setHex(0xfff0d2);
+      this.sunLight.position.set(24, 34, 18);
+      this.hemiLight.color.setHex(0x9fd4ff);
+      this.hemiLight.groundColor.setHex(0x3a5c38);
+    } else {
+      // Golden dawn atmosphere for El Claro del Alba (Act I)
+      this.scene.background = new THREE.Color(0xc98b5b);
+      this.scene.fog = new THREE.FogExp2(0xd99e6e, 0.0105);
+      this.sunLight.color.setHex(0xffd79e);
+      this.sunLight.position.set(-28, 22, -24);
+      this.hemiLight.color.setHex(0xffe0b2);
+      this.hemiLight.groundColor.setHex(0x4a5e32);
+    }
+  }
+
+  private clearDynamicEntities(): void {
+    for (const g of this.goblins) this.actorGroup.remove(g.rig.root);
+    this.goblins = [];
+
+    for (const b of this.brillanos) this.actorGroup.remove(b.mesh);
+    this.brillanos = [];
+
+    for (const p of this.projectiles) this.fxGroup.remove(p.mesh);
+    this.projectiles = [];
+  }
+
+  private spawnBrillano(x: number, z: number, variant: 'cyan' | 'gold' = 'cyan'): void {
+    const mesh = createBrillanoMesh(this.textures, variant);
+    const y = groundHeightAt(x, z, this.worldId);
+    mesh.position.set(x, y, z);
+    this.actorGroup.add(mesh);
+    this.brillanos.push({
+      id: this.nextEntityId++,
+      mesh,
+      pos: new THREE.Vector3(x, y, z),
+      collected: false,
+      phaseOffset: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private spawnGoblin(variant: 'chaser' | 'ranged' | 'brute', x: number, z: number): void {
+    const rig = createGoblinRig(variant, this.textures);
+    const y = groundHeightAt(x, z, this.worldId);
+    rig.root.position.set(x, y, z);
+    this.actorGroup.add(rig.root);
+
+    const maxHp = variant === 'brute' ? 70 : variant === 'ranged' ? 38 : 42;
+    this.goblins.push({
+      id: this.nextEntityId++,
+      variant,
+      rig,
+      pos: new THREE.Vector3(x, y, z),
+      vel: new THREE.Vector3(),
+      yaw: Math.atan2(this.playerPos.x - x, this.playerPos.z - z),
+      hp: maxHp,
+      maxHp,
+      state: 'approach',
+      stateTimer: 0.7 + Math.random() * 0.7,
+      hitFlash: 0,
+      koTimer: 0,
+      gaitPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private spawnParticleBurst(
+    origin: THREE.Vector3,
+    count: number,
+    colorHex: number,
+    speed = 4.5,
+    scale = 1
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const slot = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      slot.active = true;
+      slot.pos.copy(origin);
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.7;
+      const spd = speed * (0.45 + Math.random() * 0.75);
+      slot.vel.set(
+        Math.cos(theta) * Math.sin(phi) * spd,
+        Math.cos(phi) * spd + 1.5,
+        Math.sin(theta) * Math.sin(phi) * spd
+      );
+      slot.life = 0.42 + Math.random() * 0.35;
+      slot.maxLife = slot.life;
+      slot.scale = scale * (0.7 + Math.random() * 0.65);
+      slot.color.setHex(colorHex);
+    }
+  }
+
+  private setSubtitle(
+    speaker: SubtitleState['speaker'],
+    text: string,
+    accent: SubtitleState['accent'] = 'gold',
+    duration = 4.0
+  ): void {
+    this.subtitle = { speaker, text, accent };
+    this.subtitleTimeout = duration;
+    this.emitHud();
+  }
+
+  // ==================== PUBLIC LIFECYCLE & STATE CONTROLS ====================
+
+  public enterTitleScene(): void {
+    this.clearDynamicEntities();
+    this.setWorldTheme('sanctuary');
+    this.phase = 'title';
+    this.paused = false;
+    this.blackFadeOpacity = 0;
+    this.narrativeOverlayText = '';
+    this.subtitle = null;
+    this.audio.setMood('title');
+    document.body.dataset.state = 'title';
+    document.exitPointerLock?.();
+
+    // Stage iconic trio in the live 3D Title Diorama:
+    // Aranel foreground-right-center facing camera so crimson hat + white "A" & bi-color staff shine!
+    this.playerPos.set(-1.35, groundHeightAt(-1.35, 3.6, 'sanctuary'), 3.6);
+    this.playerYaw = 0.28;
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.set(0, this.playerYaw, 0);
+    this.aranel.bodyGroup.rotation.set(0, 0, 0);
+    this.aranel.bodyGroup.position.set(0, 0, 0);
+
+    // Nadia beside the Brillanos shrine
+    this.nadiaPresent = true;
+    this.nadia.root.visible = true;
+    this.nadiaPos.set(2.1, groundHeightAt(2.1, 2.2, 'sanctuary'), 2.2);
+    this.nadiaYaw = -0.35;
+    this.nadia.root.position.copy(this.nadiaPos);
+    this.nadia.root.rotation.set(0, this.nadiaYaw, 0);
+
+    // Drevon hovering menacingly behind the shrine, framed cleanly BELOW the upper sky title
+    this.drevonPresent = true;
+    this.drevon.root.visible = true;
+    this.drevonPos.set(0.2, 2.55, -8.2);
+    this.drevonYaw = 0;
+    this.drevon.root.position.copy(this.drevonPos);
+    this.drevon.root.rotation.set(0, 0, 0);
+
+    // Luminous Brillanos hovering around the shrine
+    this.spawnBrillano(0, -1.5, 'cyan');
+    this.spawnBrillano(-1.1, -1.1, 'gold');
+    this.spawnBrillano(1.1, -1.1, 'cyan');
+
+    this.camCurrentPos.set(0.3, 2.75, 11.8);
+    this.camCurrentLook.set(0.1, 2.85, -1.4);
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+    this.emitHud();
+  }
+
+  public startNewGame(skipPrologueIntro = false): void {
+    this.audio.unlock();
+    this.clearDynamicEntities();
+    this.setWorldTheme('sanctuary');
+    this.paused = false;
+    this.keys.clear();
+    this.playerHp = 100;
+    this.playerMaxHp = 100;
+    this.stamina = 100;
+    this.isCrouching = false;
+    this.isLockedOn = false;
+    this.brillanosCount = 0;
+    this.act1BrillanosCollected = 0;
+    this.defeatedEnemies = 0;
+    this.act1EnemiesDefeated = 0;
+    this.elapsedSeconds = 0;
+    this.damageTaken = 0;
+    this.drevonHp = this.drevonMaxHp;
+    this.blackFadeOpacity = 0;
+    this.narrativeOverlayText = '';
+
+    this.playerPos.set(-1.6, 0, 5.2);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.aranel.bodyGroup.rotation.set(0, 0, 0);
+    this.aranel.bodyGroup.position.set(0, 0, 0);
+
+    this.nadiaPresent = true;
+    this.nadia.root.visible = true;
+    this.nadiaPos.set(1.8, 0, 4.4);
+    this.nadiaYaw = Math.PI;
+
+    this.drevonPresent = true;
+    this.drevon.root.visible = true;
+
+    // Shrine Brillanos
+    this.spawnBrillano(0, -1.5, 'cyan');
+    this.spawnBrillano(-2.2, -0.5, 'gold');
+    this.spawnBrillano(2.2, -0.5, 'cyan');
+
+    if (skipPrologueIntro) {
+      this.beginPrologueBattle();
+    } else {
+      this.phase = 'prologue_intro';
+      this.cinematicTimer = 0;
+      this.drevonPos.set(0, 22, -32);
+      this.audio.setMood('battle');
+      document.body.dataset.state = 'playing';
+      this.setSubtitle(
+        'NADIA',
+        'Aranel, los Brillanos del Santuario vibran con fuerza... ¡Algo oscuro viene desde el norte!',
+        'cyan',
+        3.2
+      );
+      this.emitHud();
+    }
+  }
+
+  public loadFromSave(save: SaveData): void {
+    this.audio.unlock();
+    this.clearDynamicEntities();
+    this.paused = false;
+    this.keys.clear();
+    this.playerHp = save.playerHp;
+    this.playerMaxHp = save.playerMaxHp;
+    this.brillanosCount = save.brillanos;
+    this.defeatedEnemies = save.defeatedEnemies;
+    this.isCrouching = false;
+    this.isLockedOn = false;
+    this.blackFadeOpacity = 0;
+    this.narrativeOverlayText = '';
+    this.aranel.bodyGroup.rotation.set(0, 0, 0);
+    this.aranel.bodyGroup.position.set(0, 0, 0);
+
+    if (save.worldId === 'alba' || save.phase === 'act1_playing') {
+      this.setupAct1Gameplay(save.playerPos.x, save.playerPos.z);
+    } else {
+      this.setWorldTheme('sanctuary');
+      this.playerPos.set(save.playerPos.x, groundHeightAt(save.playerPos.x, save.playerPos.z, 'sanctuary'), save.playerPos.z);
+      this.playerYaw = Math.PI;
+      this.drevonHp = this.drevonMaxHp;
+      this.nadiaPresent = true;
+      this.nadia.root.visible = true;
+      this.nadiaPos.set(save.playerPos.x - 2.4, 0, save.playerPos.z + 1.2);
+      this.beginPrologueBattle();
+    }
+  }
+
+  private beginPrologueBattle(): void {
+    this.phase = 'prologue_battle';
+    document.body.dataset.state = 'playing';
+    this.audio.setMood('battle');
+    this.blackFadeOpacity = 0;
+    this.narrativeOverlayText = '';
+    this.drevonPresent = true;
+    this.drevon.root.visible = true;
+    this.drevonPos.set(0, 2.4, -7.5);
+    this.drevonState = 'hover';
+    this.drevonStateTimer = 1.6;
+    this.camYaw = 0;
+    this.camPitch = 0.28;
+
+    // Spawn initial Duendecillos pack (chaser + ranged archetypes)
+    if (this.goblins.length === 0) {
+      this.spawnGoblin('chaser', -6.5, -4.5);
+      this.spawnGoblin('chaser', 6.5, -4.5);
+      this.spawnGoblin('ranged', 0.5, -11.5);
+    }
+
+    this.setSubtitle(
+      'ARANEL',
+      '¡Ataca a Drevon y sus duendecillos! ¡No dejaremos que escape con los Brillanos!',
+      'crimson',
+      4.0
+    );
+    this.emitHud();
+  }
+
+  private triggerPrologueTwist(): void {
+    if (this.phase !== 'prologue_battle') return;
+    this.phase = 'prologue_twist';
+    this.cinematicTimer = 0;
+    this.keys.clear();
+    this.projectiles.forEach((p) => this.fxGroup.remove(p.mesh));
+    this.projectiles = [];
+    this.drevon.auraRing.visible = false;
+    this.audio.playDrevonRoar();
+    this.trauma = 0.8;
+    this.setSubtitle(
+      'DREVON',
+      '¡Maldito mocoso...! Si tanto luchas por ella, ¡ven a rescatarla al fin del mundo!',
+      'violet',
+      3.5
+    );
+    this.emitHud();
+  }
+
+  private beginAct1Transition(): void {
+    this.phase = 'act1_transition';
+    this.cinematicTimer = 0;
+    this.subtitle = null;
+    this.narrativeOverlayText =
+      'La oscuridad envolvió el Santuario. Drevon escapó volando con Nadia y los Brillanos robados hacia las Tierras Fracturadas...';
+    this.audio.setMood('silent');
+    this.emitHud();
+  }
+
+  private beginAct1Wakeup(): void {
+    this.clearDynamicEntities();
+    this.setWorldTheme('alba');
+    this.phase = 'act1_wakeup';
+    this.cinematicTimer = 0;
+    this.narrativeOverlayText = '';
+    this.nadiaPresent = false;
+    this.nadia.root.visible = false;
+    this.drevonPresent = false;
+    this.drevon.root.visible = false;
+
+    this.playerHp = this.playerMaxHp;
+    this.playerPos.set(0, groundHeightAt(0, 8, 'alba'), 8);
+    this.playerYaw = Math.PI;
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.y = this.playerYaw;
+    // Start lying unconscious on the dawn grass
+    this.aranel.bodyGroup.rotation.x = -Math.PI / 2;
+    this.aranel.bodyGroup.position.y = 0.25;
+
+    this.populateAct1Entities();
+    this.audio.setMood('alba');
+    this.emitHud();
+  }
+
+  private populateAct1Entities(): void {
+    this.act1BrillanosCollected = 0;
+    this.act1EnemiesDefeated = 0;
+
+    // 5 luminous Brillanos across El Claro del Alba landmarks
+    this.spawnBrillano(-8.5, -2.0, 'cyan');
+    this.spawnBrillano(9.2, -3.5, 'gold');
+    this.spawnBrillano(-12.0, -14.5, 'gold');
+    this.spawnBrillano(7.8, -14.0, 'cyan');
+    this.spawnBrillano(0, -20.5, 'gold');
+
+    // 4 patrolling Duendecillos covering all 3 distinct archetypes
+    this.spawnGoblin('chaser', -7.5, -6.5);
+    this.spawnGoblin('ranged', 9.5, -9.5);
+    this.spawnGoblin('chaser', -3.0, -14.5);
+    this.spawnGoblin('brute', 1.5, -18.0);
+  }
+
+  private setupAct1Gameplay(spawnX = 0, spawnZ = 8): void {
+    this.setWorldTheme('alba');
+    this.phase = 'act1_playing';
+    document.body.dataset.state = 'playing';
+    this.nadiaPresent = false;
+    this.nadia.root.visible = false;
+    this.drevonPresent = false;
+    this.drevon.root.visible = false;
+    this.blackFadeOpacity = 0;
+    this.narrativeOverlayText = '';
+    this.playerPos.set(spawnX, groundHeightAt(spawnX, spawnZ, 'alba'), spawnZ);
+    this.playerYaw = Math.PI;
+    this.camYaw = 0;
+    this.camPitch = 0.26;
+    this.aranel.bodyGroup.rotation.set(0, 0, 0);
+    this.aranel.bodyGroup.position.set(0, 0, 0);
+
+    if (this.brillanos.length === 0 && this.goblins.length === 0) {
+      this.populateAct1Entities();
+    }
+    this.audio.setMood('alba');
+    this.emitHud();
+  }
+
+  public skipActiveCinematic(): void {
+    if (this.phase === 'prologue_intro') {
+      this.audio.playUiConfirm();
+      this.beginPrologueBattle();
+    } else if (this.phase === 'prologue_twist') {
+      this.audio.playUiConfirm();
+      this.beginAct1Transition();
+    } else if (this.phase === 'act1_wakeup') {
+      this.audio.playUiConfirm();
+      this.setupAct1Gameplay(0, 8);
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.phase === 'title' || this.phase === 'gameover') return;
+    this.paused = paused;
+    if (paused) {
+      this.keys.clear();
+      document.exitPointerLock?.();
+      document.body.dataset.state = 'paused';
+    } else {
+      document.body.dataset.state = 'playing';
+    }
+    this.emitHud();
+  }
+
+  public setOrientationBlocked(blocked: boolean): void {
+    this.orientationBlocked = blocked;
+    if (blocked) {
+      this.keys.clear();
+      document.exitPointerLock?.();
+    }
+  }
+
+  public setSettings(next: GameSettings): void {
+    this.settings = { ...next };
+    this.renderer.toneMappingExposure = computeExposureFromBrightness(next.brightness);
+    // Subtle real-time light intensity boost/dim so brightness slider has immediate visible feedback
+    const lightMult = 0.72 + ((next.brightness - 0.6) / 1.2) * 0.65;
+    this.sunLight.intensity = 1.72 * lightMult;
+    this.hemiLight.intensity = 0.76 * lightMult;
+    this.audio.setEnabled(next.musicEnabled);
+    this.emitHud();
+  }
+
+  public setTouchInput(input: Partial<TouchInputState>): void {
+    if (typeof input.moveX === 'number') this.touchInput.moveX = input.moveX;
+    if (typeof input.moveY === 'number') this.touchInput.moveY = input.moveY;
+    if (typeof input.lookX === 'number') this.touchInput.lookX = input.lookX;
+    if (typeof input.lookY === 'number') this.touchInput.lookY = input.lookY;
+  }
+
+  public triggerAction(action: ActionButtonName): void {
+    this.audio.unlock();
+    if (this.paused || this.orientationBlocked) return;
+
+    if (this.phase === 'prologue_intro' || this.phase === 'prologue_twist' || this.phase === 'act1_wakeup') {
+      if (action === 'jump') {
+        this.skipActiveCinematic();
+      }
+      return;
+    }
+
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing') return;
+
+    switch (action) {
+      case 'attackSword':
+        this.startSwordAttack();
+        break;
+      case 'attackStaff':
+        this.castStaffBolt();
+        break;
+      case 'jump':
+        this.jumpBufferTimer = 0.13;
+        break;
+      case 'crouch':
+        this.isCrouching = !this.isCrouching;
+        this.emitHud();
+        break;
+      case 'special':
+        this.castWhirlwindSpecial();
+        break;
+      case 'focus':
+        this.isLockedOn = !this.isLockedOn;
+        this.emitHud();
+        break;
+    }
+  }
+
+  public createSaveSnapshot(): SaveData | null {
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing' && this.phase !== 'act1_complete') {
+      return null;
+    }
+    const isAct1 = this.worldId === 'alba';
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      phase: isAct1 ? 'act1_playing' : 'prologue_battle',
+      worldId: this.worldId,
+      actNumber: isAct1 ? 1 : 0,
+      actTitle: isAct1 ? 'Acto I: El Claro del Alba' : 'Prólogo: Asalto al Santuario',
+      brillanos: this.brillanosCount,
+      playerHp: Math.max(20, Math.round(this.playerHp)),
+      playerMaxHp: this.playerMaxHp,
+      defeatedEnemies: this.defeatedEnemies,
+      playerPos: { x: Number(this.playerPos.x.toFixed(2)), z: Number(this.playerPos.z.toFixed(2)) },
+      settings: { ...this.settings },
+    };
+  }
+
+  public continueExploringAct1(): void {
+    if (this.phase === 'act1_complete') {
+      this.phase = 'act1_playing';
+      document.body.dataset.state = 'playing';
+      this.emitHud();
+    }
+  }
+
+  // ==================== COMBAT ACTIONS ====================
+
+  private startSwordAttack(): void {
+    if (this.attackState === 'windup' || this.attackState === 'active') return;
+    this.activeWeapon = 'sword';
+    this.isCrouching = false;
+    this.comboStep = this.comboResetTimer > 0 ? (this.comboStep % 3) + 1 : 1;
+    this.comboResetTimer = 0.95;
+    this.attackState = 'windup';
+    this.attackTimer = 0.08;
+    this.attackHitSet.clear();
+    this.audio.playSwordSlash(this.comboStep);
+  }
+
+  private castStaffBolt(): void {
+    if (this.staffCooldown > 0) return;
+    this.activeWeapon = 'staff';
+    this.staffCooldown = 0.52;
+    this.audio.playStaffCast();
+
+    // Shoot luminous bi-color cyan/gold arcane orb forward (or toward locked target)
+    const dir = new THREE.Vector3(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw));
+    const lockTarget = this.findBestTarget(18);
+    if (lockTarget) {
+      dir.copy(lockTarget).sub(this.playerPos);
+      dir.y = Math.max(-0.2, Math.min(0.45, dir.y * 0.2));
+      dir.normalize();
+      this.playerYaw = Math.atan2(dir.x, dir.z);
+    }
+
+    const orbGeo = new THREE.OctahedronGeometry(0.24, 1);
+    const orbMat = new THREE.MeshBasicMaterial({ color: this.comboStep % 2 === 0 ? 0x58f0ff : 0xffd257 });
+    const mesh = new THREE.Mesh(orbGeo, orbMat);
+    const spawnPos = this.playerPos.clone().add(new THREE.Vector3(0, 1.35, 0)).addScaledVector(dir, 0.9);
+    mesh.position.copy(spawnPos);
+    this.fxGroup.add(mesh);
+
+    this.projectiles.push({
+      mesh,
+      pos: spawnPos,
+      vel: dir.multiplyScalar(22),
+      fromPlayer: true,
+      damage: computeAttackDamage('staff', 1, this.isCrouching),
+      life: 1.4,
+    });
+    this.spawnParticleBurst(spawnPos, 6, 0x58f0ff, 3.2, 0.75);
+  }
+
+  private castWhirlwindSpecial(): void {
+    if (this.specialCooldown > 0 || this.stamina < 30) return;
+    this.specialCooldown = 2.6;
+    this.stamina = Math.max(0, this.stamina - 30);
+    this.activeWeapon = 'sword';
+    this.audio.playSwordSlash(3);
+    this.audio.playStaffCast();
+    this.trauma = Math.min(1, this.trauma + 0.35);
+
+    const burstOrigin = this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0));
+    this.spawnParticleBurst(burstOrigin, 18, 0xffd257, 6.2, 1.05);
+    this.spawnParticleBurst(burstOrigin, 12, 0x4ce8ff, 5.4, 0.9);
+
+    const dmg = computeAttackDamage('special', 3, false);
+    for (const g of this.goblins) {
+      if (g.state === 'ko') continue;
+      if (g.pos.distanceTo(this.playerPos) <= 4.4) {
+        this.damageGoblin(g, dmg, true);
+      }
+    }
+    if (this.phase === 'prologue_battle' && this.drevonPresent) {
+      const dx = this.drevonPos.x - this.playerPos.x;
+      const dz = this.drevonPos.z - this.playerPos.z;
+      if (Math.hypot(dx, dz) <= 5.2) {
+        this.damageDrevon(dmg);
+      }
+    }
+  }
+
+  private findBestTarget(maxDist: number): THREE.Vector3 | null {
+    let best: THREE.Vector3 | null = null;
+    let bestDist = maxDist;
+
+    if (this.phase === 'prologue_battle' && this.drevonPresent) {
+      const dist = Math.hypot(this.drevonPos.x - this.playerPos.x, this.drevonPos.z - this.playerPos.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = this.drevonPos;
+      }
+    }
+    for (const g of this.goblins) {
+      if (g.state === 'ko') continue;
+      const dist = g.pos.distanceTo(this.playerPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = g.pos;
+      }
+    }
+    return best;
+  }
+
+  private damageGoblin(g: GoblinEntity, damage: number, heavy: boolean): void {
+    if (g.state === 'ko') return;
+    g.hp -= damage;
+    g.hitFlash = 0.08;
+    const pushDir = _v1.copy(g.pos).sub(this.playerPos);
+    pushDir.y = 0;
+    if (pushDir.lengthSq() > 0.001) pushDir.normalize();
+    g.vel.addScaledVector(pushDir, heavy ? 7.5 : 4.2);
+
+    this.audio.playHit(heavy);
+    this.hitstopTimer = heavy ? 0.05 : 0.03;
+    this.trauma = Math.min(1, this.trauma + (heavy ? 0.3 : 0.16));
+    this.spawnParticleBurst(
+      _v2.set(g.pos.x, g.pos.y + 0.9, g.pos.z),
+      heavy ? 14 : 7,
+      0xffd662,
+      5.0,
+      0.85
+    );
+
+    if (g.hp <= 0) {
+      g.state = 'ko';
+      g.koTimer = 0.48;
+      g.rig.telegraphRing.visible = false;
+      this.defeatedEnemies++;
+      if (this.phase === 'act1_playing') {
+        this.act1EnemiesDefeated++;
+      } else {
+        // Drop a Brillano in Prologue combat
+        this.spawnBrillano(g.pos.x, g.pos.z, this.defeatedEnemies % 2 === 0 ? 'gold' : 'cyan');
+      }
+      this.emitHud();
+    }
+  }
+
+  private damageDrevon(damage: number): void {
+    if (this.phase !== 'prologue_battle' || !this.drevonPresent) return;
+    this.drevonHp = Math.max(0, this.drevonHp - damage);
+    this.drevonHitFlash = 0.08;
+    this.audio.playHit(true);
+    this.hitstopTimer = 0.05;
+    this.trauma = Math.min(1, this.trauma + 0.28);
+    this.spawnParticleBurst(
+      _v2.set(this.drevonPos.x, this.drevonPos.y + 1.5, this.drevonPos.z),
+      14,
+      0xd978ff,
+      5.8,
+      1.0
+    );
+
+    if (shouldTriggerPrologueTwist(this.drevonHp, this.drevonMaxHp)) {
+      this.triggerPrologueTwist();
+    } else {
+      this.emitHud();
+    }
+  }
+
+  private damagePlayer(amount: number): void {
+    if (this.playerInvuln > 0) return;
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing') return;
+
+    this.playerHp = Math.max(0, this.playerHp - amount);
+    this.damageTaken += amount;
+    this.playerInvuln = 0.65;
+    this.playerHitFlash = 0.1;
+    this.trauma = Math.min(1, this.trauma + 0.42);
+    this.audio.playPlayerHurt();
+    this.spawnParticleBurst(
+      _v2.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z),
+      10,
+      0xff5c5c,
+      4.5,
+      0.9
+    );
+
+    if (this.playerHp <= 0) {
+      this.phase = 'gameover';
+      document.body.dataset.state = 'gameover';
+      document.exitPointerLock?.();
+      this.keys.clear();
+    }
+    this.emitHud();
+  }
+
+  // ==================== MAIN SIMULATION LOOP ====================
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const nowMs = performance.now();
+    const rawDt = Math.max(0.001, (nowMs - this.lastTimeMs) / 1000);
+    this.lastTimeMs = nowMs;
+    const dt = Math.min(rawDt, 0.05);
+
+    if (!this.paused && !this.orientationBlocked) {
+      this.update(dt);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.scheduleNextFrame();
+  };
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private update(dt: number): void {
+    // Decay camera shake & subtitle timer in real dt
+    this.trauma = Math.max(0, this.trauma - dt * 1.85);
+    if (this.subtitle && this.subtitleTimeout > 0) {
+      this.subtitleTimeout -= dt;
+      if (this.subtitleTimeout <= 0) {
+        this.subtitle = null;
+        this.emitHud();
+      }
+    }
+
+    // Hitstop pauses gameplay simulation while keeping particles & render alive
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= dt;
+      this.updateParticles(dt * 0.3);
+      return;
+    }
+
+    const time = performance.now() * 0.001;
+    this.updateBrillanos(dt, time);
+    this.updateParticles(dt);
+
+    switch (this.phase) {
+      case 'title':
+        this.updateTitleDiorama(dt, time);
+        break;
+      case 'prologue_intro':
+        this.updatePrologueIntro(dt, time);
+        break;
+      case 'prologue_battle':
+      case 'act1_playing':
+        this.elapsedSeconds += dt;
+        this.updatePlayer(dt, time);
+        this.updateNadia(dt, time);
+        this.updateDrevon(dt, time);
+        this.updateGoblins(dt, time);
+        this.updateProjectiles(dt);
+        this.updateGameplayCamera(dt);
+        if (
+          this.phase === 'act1_playing' &&
+          isAct1ObjectiveComplete(
+            this.act1BrillanosCollected,
+            this.act1BrillanosTarget,
+            this.act1EnemiesDefeated,
+            this.act1EnemiesTarget
+          )
+        ) {
+          this.phase = 'act1_complete';
+          document.body.dataset.state = 'gameover';
+          document.exitPointerLock?.();
+          this.audio.playBrillanoCollect();
+          this.emitHud();
+        }
+        break;
+      case 'prologue_twist':
+        this.updatePrologueTwist(dt, time);
+        break;
+      case 'act1_transition':
+        this.updateAct1Transition(dt);
+        break;
+      case 'act1_wakeup':
+        this.updateAct1Wakeup(dt, time);
+        break;
+      case 'gameover':
+      case 'act1_complete':
+        this.updateGameplayCamera(dt);
+        break;
+    }
+
+    // Throttle HUD emission to <= 8 Hz for smooth React performance
+    this.hudEmitAcc += dt;
+    if (this.hudEmitAcc >= 0.125) {
+      this.hudEmitAcc = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateTitleDiorama(dt: number, time: number): void {
+    // Gentle idle breathing for Aranel, Nadia, and hovering wing-flapping Drevon
+    this.aranel.bodyGroup.position.y = Math.sin(time * 2.2) * 0.04;
+    this.aranel.leftArm.rotation.x = -0.25 + Math.sin(time * 1.8) * 0.06;
+    this.aranel.rightArm.rotation.x = -0.1 + Math.cos(time * 1.8) * 0.05;
+
+    this.nadia.bodyGroup.position.y = Math.sin(time * 2.0 + 1.1) * 0.035;
+
+    this.drevon.root.position.set(0.2 + Math.sin(time * 0.8) * 0.7, 2.55 + Math.sin(time * 2.1) * 0.28, -8.2);
+    this.drevon.leftWing.rotation.y = 0.25 + Math.sin(time * 4.5) * 0.45;
+    this.drevon.rightWing.rotation.y = -0.25 - Math.sin(time * 4.5) * 0.45;
+    this.drevon.orbMesh.rotation.y += dt * 2.5;
+
+    // Cinematic living world camera pan framing all three heroes cleanly below upper sky title
+    const camX = Math.sin(time * 0.26) * 2.0;
+    const camY = 2.75 + Math.sin(time * 0.4) * 0.16;
+    const camZ = 11.8 + Math.cos(time * 0.26) * 0.75;
+    this.camCurrentPos.lerp(_camDesired.set(camX, camY, camZ), 1 - Math.exp(-3 * dt));
+    this.camCurrentLook.lerp(_lookTarget.set(0.1, 2.85, -1.4), 1 - Math.exp(-3 * dt));
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+  }
+
+  private updatePrologueIntro(dt: number, time: number): void {
+    this.cinematicTimer += dt;
+    const t = this.cinematicTimer;
+
+    // Wing flapping
+    this.drevon.leftWing.rotation.y = 0.3 + Math.sin(time * 7.2) * 0.55;
+    this.drevon.rightWing.rotation.y = -0.3 - Math.sin(time * 7.2) * 0.55;
+
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.y = Math.PI;
+    this.nadia.root.position.copy(this.nadiaPos);
+    this.nadia.root.rotation.y = Math.PI;
+
+    if (t < 3.1) {
+      // Drevon swooping down from the sky over the archway
+      const p = Math.min(1, t / 3.1);
+      const ease = 1 - Math.pow(1 - p, 3);
+      this.drevonPos.set(0, THREE.MathUtils.lerp(20, 3.6, ease), THREE.MathUtils.lerp(-30, -3.2, ease));
+      this.drevon.root.position.copy(this.drevonPos);
+      this.camera.position.set(5.2 - p * 1.4, 3.4 + p * 0.8, 10.5);
+      this.camera.lookAt(0, 2.4, -2.5);
+    } else if (t < 6.2) {
+      if (t - dt < 3.1) {
+        this.audio.playDrevonRoar();
+        this.trauma = 0.55;
+        this.spawnParticleBurst(new THREE.Vector3(0, 1.4, -1.5), 24, 0xc864ff, 6.2, 1.1);
+        this.setSubtitle(
+          'DREVON',
+          '¡Los Brillanos de este Santuario serán míos! ¡Duendecillos, aplastadlos!',
+          'violet',
+          3.1
+        );
+      }
+      // Drevon steals shrine crystals & hovers back
+      this.drevonPos.set(Math.sin(time * 2.5) * 0.6, 3.3 + Math.sin(time * 4) * 0.25, -5.5);
+      this.drevon.root.position.copy(this.drevonPos);
+      this.camera.position.set(-4.2, 2.8, 6.8);
+      this.camera.lookAt(0, 2.5, -4.5);
+    } else if (t < 9.0) {
+      if (t - dt < 6.2) {
+        this.setSubtitle(
+          'ARANEL',
+          '¡No te los llevarás, Drevon! ¡Nadia, cubrámonos las espaldas!',
+          'crimson',
+          2.8
+        );
+      }
+      this.aranel.rightArm.rotation.x = -1.2;
+      this.aranel.leftArm.rotation.x = -0.8;
+      this.camera.position.set(0, 3.6, 11.4);
+      this.camera.lookAt(0, 1.6, 1.2);
+    } else {
+      this.aranel.rightArm.rotation.x = 0;
+      this.aranel.leftArm.rotation.x = 0;
+      this.beginPrologueBattle();
+    }
+  }
+
+  private updatePrologueTwist(dt: number, time: number): void {
+    this.cinematicTimer += dt;
+    const t = this.cinematicTimer;
+
+    this.drevon.leftWing.rotation.y = 0.35 + Math.sin(time * 9.0) * 0.62;
+    this.drevon.rightWing.rotation.y = -0.35 - Math.sin(time * 9.0) * 0.62;
+
+    if (t < 2.2) {
+      // Drevon rises and dives straight toward Nadia
+      const p = t / 2.2;
+      this.drevonPos.lerp(_v1.set(this.nadiaPos.x, 2.2, this.nadiaPos.z - 0.6), 1 - Math.exp(-3.2 * dt));
+      this.drevon.root.position.copy(this.drevonPos);
+      this.camera.position.set(this.nadiaPos.x + 5.5, 3.8, this.nadiaPos.z + 6.5 - p * 1.2);
+      this.camera.lookAt(this.nadiaPos.x, 1.8, this.nadiaPos.z);
+    } else if (t < 5.2) {
+      if (t - dt < 2.2) {
+        this.spawnParticleBurst(this.nadiaPos.clone().add(new THREE.Vector3(0, 1.2, 0)), 22, 0xc855ff, 6.5, 1.15);
+        this.trauma = 0.7;
+        this.setSubtitle('NADIA', '¡Aranel! ¡Me tiene atrapada... ¡Salva los Brillanos!', 'cyan', 2.8);
+      }
+      // Drevon lifts Nadia into the sky and flies toward the northern horizon!
+      const p = (t - 2.2) / 3.0;
+      this.drevonPos.set(
+        this.nadiaPos.x * (1 - p),
+        2.2 + p * 16.0,
+        this.nadiaPos.z - p * 26.0
+      );
+      this.drevon.root.position.copy(this.drevonPos);
+      this.nadia.root.position.set(this.drevonPos.x, this.drevonPos.y - 0.9, this.drevonPos.z + 0.6);
+
+      // Aranel drops to his knees reaching up
+      this.aranel.bodyGroup.position.y = -0.38;
+      this.aranel.bodyGroup.rotation.x = -0.22;
+      this.camera.position.set(this.playerPos.x + 2.8, 2.3, this.playerPos.z + 5.5);
+      this.camera.lookAt(this.drevonPos.x, Math.min(9, this.drevonPos.y), this.drevonPos.z);
+    } else if (t < 7.2) {
+      if (t - dt < 5.2) {
+        this.setSubtitle('ARANEL', '¡NADIA! ¡NO...!', 'crimson', 2.0);
+      }
+      this.blackFadeOpacity = Math.min(1, (t - 5.2) / 1.9);
+    } else {
+      this.beginAct1Transition();
+    }
+  }
+
+  private updateAct1Transition(dt: number): void {
+    this.cinematicTimer += dt;
+    this.blackFadeOpacity = 1;
+    if (this.cinematicTimer >= 3.2) {
+      this.beginAct1Wakeup();
+    }
+  }
+
+  private updateAct1Wakeup(dt: number, time: number): void {
+    this.cinematicTimer += dt;
+    const t = this.cinematicTimer;
+
+    // Fade in smoothly from black onto the golden-hour El Claro del Alba
+    this.blackFadeOpacity = Math.max(0, 1 - t / 1.4);
+
+    if (t < 1.8) {
+      // Lying unconscious on the grass
+      this.aranel.bodyGroup.rotation.x = -Math.PI / 2;
+      this.aranel.bodyGroup.position.y = 0.25;
+      this.camera.position.set(3.8, 2.2, 12.2);
+      this.camera.lookAt(0, 0.7, 7.2);
+    } else if (t < 4.0) {
+      if (t - dt < 1.8) {
+        this.setSubtitle(
+          'ARANEL',
+          '¿Dónde estoy...? Nadia... Drevon se la llevó. ¡Recuperaré los Brillanos y la rescataré!',
+          'crimson',
+          3.4
+        );
+      }
+      // Smooth wake-up animation: pushing upright to standing ready stance
+      const p = Math.min(1, (t - 1.8) / 1.8);
+      const ease = 1 - Math.pow(1 - p, 3);
+      this.aranel.bodyGroup.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2, 0, ease);
+      this.aranel.bodyGroup.position.y = THREE.MathUtils.lerp(0.25, 0, ease);
+      this.aranel.leftArm.rotation.x = Math.sin(ease * Math.PI) * -0.9;
+      this.camera.position.lerp(_camDesired.set(0, 3.6, 15.8), 1 - Math.exp(-2.2 * dt));
+      this.camera.lookAt(0, 1.9 + ease * 0.4, -4.0);
+    } else if (t < 5.3) {
+      this.aranel.bodyGroup.rotation.set(0, 0, 0);
+      this.aranel.bodyGroup.position.y = Math.sin(time * 2) * 0.02;
+      this.camera.position.lerp(_camDesired.set(0, 3.9, 16.0), 1 - Math.exp(-3.5 * dt));
+      this.camera.lookAt(0, 1.8, -5.0);
+    } else {
+      this.setupAct1Gameplay(0, 8);
+    }
+  }
+
+  private updatePlayer(dt: number, time: number): void {
+    // Cooldowns
+    this.staffCooldown = Math.max(0, this.staffCooldown - dt);
+    this.specialCooldown = Math.max(0, this.specialCooldown - dt);
+    this.playerInvuln = Math.max(0, this.playerInvuln - dt);
+    this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
+    this.stamina = Math.min(100, this.stamina + dt * 16);
+
+    // Hit flash decay
+    if (this.playerHitFlash > 0) {
+      this.playerHitFlash -= dt;
+      for (const m of this.aranel.hitFlashMaterials) {
+        m.emissive.setHex(this.playerHitFlash > 0 ? 0xff4444 : 0x000000);
+        m.emissiveIntensity = this.playerHitFlash > 0 ? 0.85 : 0;
+      }
+    }
+
+    // Right virtual joystick camera rotation
+    if (Math.abs(this.touchInput.lookX) > 0.05 || Math.abs(this.touchInput.lookY) > 0.05) {
+      this.camYaw -= this.touchInput.lookX * dt * 2.4;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + this.touchInput.lookY * dt * 1.6, 0.08, 0.92);
+    }
+
+    // Movement input (WASD / Arrow keys + Left Virtual Joystick)
+    let moveForward = 0;
+    let moveRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
+
+    moveRight += this.touchInput.moveX;
+    moveForward -= this.touchInput.moveY; // joystick up is negative Y in screen coords
+
+    const inputLen = Math.hypot(moveRight, moveForward);
+    const speed = computeMovementSpeed(8.6, this.isCrouching, this.isLockedOn);
+
+    if (inputLen > 0.08) {
+      const clamped = Math.min(1, inputLen);
+      const nx = moveRight / inputLen;
+      const nz = moveForward / inputLen;
+
+      // Camera-relative ground plane vectors
+      const forwardX = -Math.sin(this.camYaw);
+      const forwardZ = -Math.cos(this.camYaw);
+      const rightX = Math.cos(this.camYaw);
+      const rightZ = -Math.sin(this.camYaw);
+
+      const dirX = forwardX * nz + rightX * nx;
+      const dirZ = forwardZ * nz + rightZ * nx;
+
+      const damp = 1 - Math.exp(-12 * dt);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, dirX * speed * clamped, damp);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, dirZ * speed * clamped, damp);
+
+      if (!this.isLockedOn) {
+        const targetYaw = Math.atan2(dirX, dirZ);
+        let diff = targetYaw - this.playerYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.playerYaw += diff * (1 - Math.exp(-14 * dt));
+      }
+    } else {
+      const friction = 1 - Math.exp(-11 * dt);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, friction);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, friction);
+    }
+
+    // Face locked-on target if active
+    if (this.isLockedOn) {
+      const target = this.findBestTarget(18);
+      if (target) {
+        const targetYaw = Math.atan2(target.x - this.playerPos.x, target.z - this.playerPos.z);
+        let diff = targetYaw - this.playerYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.playerYaw += diff * (1 - Math.exp(-14 * dt));
+      } else {
+        this.isLockedOn = false;
+      }
+    }
+
+    // Jump with coyote time & input buffer
+    this.coyoteTimer = this.isGrounded ? 0.11 : Math.max(0, this.coyoteTimer - dt);
+    this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.playerVel.y = 10.6;
+      this.isGrounded = false;
+      this.isCrouching = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      this.playerSquash.set(0.84, 1.2, 0.84);
+      this.audio.playJump();
+      this.spawnParticleBurst(this.playerPos, 5, 0xe8f3d6, 2.4, 0.55);
+    }
+
+    // Gravity & terrain grounding
+    this.playerVel.y -= 27.5 * dt;
+    this.playerPos.addScaledVector(this.playerVel, dt);
+
+    // Keep within natural outdoor clearing perimeter
+    const maxRadius = this.worldId === 'sanctuary' ? PLAYABLE_RADIUS_SANCTUARY : PLAYABLE_RADIUS_ALBA;
+    const distFromCenter = Math.hypot(this.playerPos.x, this.playerPos.z);
+    if (distFromCenter > maxRadius) {
+      const s = maxRadius / distFromCenter;
+      this.playerPos.x *= s;
+      this.playerPos.z *= s;
+    }
+
+    const groundY = groundHeightAt(this.playerPos.x, this.playerPos.z, this.worldId);
+    if (this.playerPos.y <= groundY) {
+      if (!this.isGrounded && this.playerVel.y < -4) {
+        this.playerSquash.set(1.2, 0.78, 1.2);
+        this.audio.playLand();
+      }
+      this.playerPos.y = groundY;
+      this.playerVel.y = 0;
+      this.isGrounded = true;
+    } else {
+      this.isGrounded = false;
+    }
+
+    // Sword attack state machine (windup -> active -> recover)
+    if (this.attackState !== 'none') {
+      this.attackTimer -= dt;
+      if (this.attackState === 'windup' && this.attackTimer <= 0) {
+        this.attackState = 'active';
+        this.attackTimer = 0.14;
+      } else if (this.attackState === 'active') {
+        this.performSwordHitCheck();
+        if (this.attackTimer <= 0) {
+          this.attackState = 'recover';
+          this.attackTimer = 0.14;
+        }
+      } else if (this.attackState === 'recover' && this.attackTimer <= 0) {
+        this.attackState = 'none';
+      }
+    }
+
+    // Animate Aranel rig (gait synced to horizontal speed, crouch posture, squash-stretch, sword swing)
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    this.playerGait += horizSpeed * dt * 1.9;
+    const walkAmp = Math.min(1, horizSpeed / 6) * (this.isGrounded ? 0.65 : 0.15);
+
+    this.aranel.leftLeg.rotation.x = Math.sin(this.playerGait) * walkAmp;
+    this.aranel.rightLeg.rotation.x = -Math.sin(this.playerGait) * walkAmp;
+    this.aranel.leftArm.rotation.x = -Math.sin(this.playerGait) * walkAmp * 0.55 - 0.18;
+
+    // Squash & crouch interpolation
+    const dampScale = 1 - Math.exp(-13 * dt);
+    this.playerSquash.lerp(_scaleVec.set(1, this.isCrouching ? 0.76 : 1, 1), dampScale);
+    this.aranel.bodyGroup.scale.copy(this.playerSquash);
+    this.aranel.bodyGroup.position.y = this.isCrouching
+      ? -0.14
+      : Math.abs(Math.sin(this.playerGait)) * walkAmp * 0.08;
+
+    // Sword swing animation + slash arc visibility
+    if (this.aranel.slashArc) {
+      const mat = this.aranel.slashArc.material as THREE.MeshBasicMaterial;
+      if (this.attackState === 'active') {
+        this.aranel.rightArm.rotation.x = -1.65;
+        this.aranel.rightArm.rotation.y = this.comboStep % 2 === 0 ? 1.15 : -1.15;
+        mat.opacity = 0.82;
+        this.aranel.slashArc.rotation.y = this.comboStep % 2 === 0 ? -0.5 : 0.5;
+      } else if (this.attackState === 'windup') {
+        this.aranel.rightArm.rotation.x = -2.2;
+        this.aranel.rightArm.rotation.y = 0.6;
+        mat.opacity = 0;
+      } else {
+        this.aranel.rightArm.rotation.x = THREE.MathUtils.lerp(
+          this.aranel.rightArm.rotation.x,
+          Math.sin(this.playerGait) * walkAmp * 0.5 - 0.12,
+          1 - Math.exp(-15 * dt)
+        );
+        this.aranel.rightArm.rotation.y = THREE.MathUtils.lerp(
+          this.aranel.rightArm.rotation.y,
+          0,
+          1 - Math.exp(-15 * dt)
+        );
+        mat.opacity = Math.max(0, mat.opacity - dt * 8);
+      }
+    }
+
+    // Subtle idle staff bob
+    if (this.aranel.staffPivot) {
+      this.aranel.staffPivot.rotation.z = Math.sin(time * 2.5) * 0.04;
+    }
+
+    this.aranel.root.position.copy(this.playerPos);
+    this.aranel.root.rotation.y = this.playerYaw;
+  }
+
+  private performSwordHitCheck(): void {
+    const forwardX = Math.sin(this.playerYaw);
+    const forwardZ = Math.cos(this.playerYaw);
+    const dmg = computeAttackDamage('sword', this.comboStep, this.isCrouching);
+    const heavy = this.comboStep === 3;
+
+    for (const g of this.goblins) {
+      if (g.state === 'ko' || this.attackHitSet.has(g.id)) continue;
+      const dx = g.pos.x - this.playerPos.x;
+      const dz = g.pos.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 3.1) {
+        const dot = (dx * forwardX + dz * forwardZ) / Math.max(0.001, dist);
+        if (dot > 0.1 || dist < 1.3) {
+          this.attackHitSet.add(g.id);
+          this.damageGoblin(g, dmg, heavy);
+        }
+      }
+    }
+
+    if (this.phase === 'prologue_battle' && this.drevonPresent && !this.attackHitSet.has(-99)) {
+      const dx = this.drevonPos.x - this.playerPos.x;
+      const dz = this.drevonPos.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 4.3 && this.drevonPos.y - this.playerPos.y <= 4.2) {
+        this.attackHitSet.add(-99);
+        this.damageDrevon(dmg);
+      }
+    }
+  }
+
+  private updateNadia(dt: number, time: number): void {
+    if (!this.nadiaPresent) return;
+
+    this.nadiaAttackTimer = Math.max(0, this.nadiaAttackTimer - dt);
+    this.nadiaBanterTimer -= dt;
+
+    // Nadia follows Aranel or engages nearby Duendecillos to assist!
+    let combatTarget: GoblinEntity | null = null;
+    let nearestDist = 9.5;
+    for (const g of this.goblins) {
+      if (g.state === 'ko') continue;
+      const d = g.pos.distanceTo(this.nadiaPos);
+      if (d < nearestDist) {
+        nearestDist = d;
+        combatTarget = g;
+      }
+    }
+
+    let moveX = 0;
+    let moveZ = 0;
+    if (combatTarget) {
+      const dx = combatTarget.pos.x - this.nadiaPos.x;
+      const dz = combatTarget.pos.z - this.nadiaPos.z;
+      const dist = Math.hypot(dx, dz);
+      this.nadiaYaw = Math.atan2(dx, dz);
+      if (dist > 1.85) {
+        moveX = (dx / dist) * 6.4;
+        moveZ = (dz / dist) * 6.4;
+      } else if (this.nadiaAttackTimer <= 0) {
+        this.nadiaAttackTimer = 1.25;
+        this.nadia.rightArm.rotation.x = -1.6;
+        this.damageGoblin(combatTarget, 10, false);
+      }
+    } else {
+      // Follow smoothly beside/behind Aranel
+      const desiredX = this.playerPos.x - Math.cos(this.playerYaw) * 2.4;
+      const desiredZ = this.playerPos.z + Math.sin(this.playerYaw) * 2.4;
+      const dx = desiredX - this.nadiaPos.x;
+      const dz = desiredZ - this.nadiaPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1.3) {
+        moveX = (dx / dist) * Math.min(6.6, dist * 2.6);
+        moveZ = (dz / dist) * Math.min(6.6, dist * 2.6);
+        this.nadiaYaw = Math.atan2(dx, dz);
+      }
+    }
+
+    this.nadiaPos.x += moveX * dt;
+    this.nadiaPos.z += moveZ * dt;
+    this.nadiaPos.y = groundHeightAt(this.nadiaPos.x, this.nadiaPos.z, this.worldId);
+
+    const spd = Math.hypot(moveX, moveZ);
+    this.nadiaGait += spd * dt * 2.0;
+    const amp = Math.min(0.6, spd * 0.1);
+    this.nadia.leftLeg.rotation.x = Math.sin(this.nadiaGait) * amp;
+    this.nadia.rightLeg.rotation.x = -Math.sin(this.nadiaGait) * amp;
+    this.nadia.rightArm.rotation.x = THREE.MathUtils.lerp(this.nadia.rightArm.rotation.x, -0.15, 1 - Math.exp(-8 * dt));
+    this.nadia.bodyGroup.position.y = Math.sin(time * 2.5) * 0.025;
+
+    this.nadia.root.position.copy(this.nadiaPos);
+    this.nadia.root.rotation.y = this.nadiaYaw;
+
+    // Periodic encouraging companion subtitles during Prologue combat
+    if (this.phase === 'prologue_battle' && this.nadiaBanterTimer <= 0 && !this.subtitle) {
+      this.nadiaBanterTimer = 11.5;
+      const lines = [
+        '¡Cuidado con el anillo violeta de Drevon, Aranel!',
+        '¡Usa tu báculo bicolor cuando vuele lejos!',
+        '¡Yo contengo a los duendecillos! ¡Golpea a Drevon!',
+      ];
+      const line = lines[Math.floor(Math.random() * lines.length)];
+      this.setSubtitle('NADIA', line, 'cyan', 3.2);
+    }
+  }
+
+  private updateDrevon(dt: number, time: number): void {
+    if (this.phase !== 'prologue_battle' || !this.drevonPresent) return;
+
+    this.drevon.leftWing.rotation.y = 0.25 + Math.sin(time * 5.6) * 0.5;
+    this.drevon.rightWing.rotation.y = -0.25 - Math.sin(time * 5.6) * 0.5;
+    this.drevon.orbMesh.rotation.y += dt * 3.0;
+
+    if (this.drevonHitFlash > 0) {
+      this.drevonHitFlash -= dt;
+      for (const m of this.drevon.hitFlashMaterials) {
+        m.emissive.setHex(this.drevonHitFlash > 0 ? 0xffffff : 0x000000);
+        m.emissiveIntensity = this.drevonHitFlash > 0 ? 0.9 : 0;
+      }
+    }
+
+    const dx = this.playerPos.x - this.drevonPos.x;
+    const dz = this.playerPos.z - this.drevonPos.z;
+    this.drevonYaw = Math.atan2(dx, dz);
+    this.drevon.root.rotation.y = this.drevonYaw;
+
+    this.drevonStateTimer -= dt;
+    const ringMat = this.drevon.auraRing.material as THREE.MeshBasicMaterial;
+
+    if (this.drevonState === 'hover') {
+      ringMat.opacity = 0;
+      // Orbit smoothly near player within sword/staff engagement range
+      const targetAngle = time * 0.55;
+      const desiredX = this.playerPos.x + Math.cos(targetAngle) * 7.2;
+      const desiredZ = this.playerPos.z + Math.sin(targetAngle) * 7.2;
+      this.drevonHoverBase.set(
+        THREE.MathUtils.clamp(desiredX, -20, 20),
+        1.45 + Math.sin(time * 2.4) * 0.35,
+        THREE.MathUtils.clamp(desiredZ, -20, 20)
+      );
+      this.drevonPos.lerp(this.drevonHoverBase, 1 - Math.exp(-2.2 * dt));
+
+      if (this.drevonStateTimer <= 0) {
+        const dist = Math.hypot(dx, dz);
+        if (dist < 8.5) {
+          this.drevonState = 'telegraph_slam';
+          this.drevonStateTimer = 0.72; // Clear visual telegraph
+        } else {
+          this.drevonState = 'bolt';
+          this.drevonStateTimer = 0.5;
+        }
+      }
+    } else if (this.drevonState === 'telegraph_slam') {
+      // Hover down and pulse visible violet warning ring
+      this.drevonPos.y = THREE.MathUtils.lerp(this.drevonPos.y, 0.4, 1 - Math.exp(-5 * dt));
+      ringMat.opacity = 0.45 + Math.sin(time * 22) * 0.25;
+      this.drevon.weaponArm.rotation.x = -1.3;
+      if (this.drevonStateTimer <= 0) {
+        this.drevonState = 'slam';
+        this.drevonStateTimer = 0.3;
+        ringMat.opacity = 0.9;
+        this.audio.playDrevonRoar();
+        this.trauma = Math.min(1, this.trauma + 0.38);
+        this.spawnParticleBurst(this.drevonPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 16, 0xc052ff, 6.2, 1.0);
+        if (Math.hypot(dx, dz) <= 3.7 && this.playerPos.y - groundHeightAt(this.playerPos.x, this.playerPos.z, this.worldId) < 1.3) {
+          this.damagePlayer(14);
+        }
+      }
+    } else if (this.drevonState === 'slam') {
+      this.drevon.weaponArm.rotation.x = 0.5;
+      if (this.drevonStateTimer <= 0) {
+        this.drevonState = 'recover';
+        this.drevonStateTimer = 1.25;
+      }
+    } else if (this.drevonState === 'bolt') {
+      if (this.drevonStateTimer <= 0) {
+        // Fire dark violet orb toward Aranel
+        const dir = new THREE.Vector3(dx, 0.2, dz).normalize();
+        const mesh = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(0.28, 0),
+          new THREE.MeshBasicMaterial({ color: 0xd06bff })
+        );
+        const start = this.drevonPos.clone().add(new THREE.Vector3(0, 1.8, 0));
+        mesh.position.copy(start);
+        this.fxGroup.add(mesh);
+        this.projectiles.push({
+          mesh,
+          pos: start,
+          vel: dir.multiplyScalar(13.5),
+          fromPlayer: false,
+          damage: 11,
+          life: 2.2,
+        });
+        this.drevonState = 'recover';
+        this.drevonStateTimer = 1.4;
+      }
+    } else if (this.drevonState === 'recover') {
+      ringMat.opacity = Math.max(0, ringMat.opacity - dt * 5);
+      this.drevon.weaponArm.rotation.x = THREE.MathUtils.lerp(this.drevon.weaponArm.rotation.x, 0, 1 - Math.exp(-6 * dt));
+      if (this.drevonStateTimer <= 0) {
+        this.drevonState = 'hover';
+        this.drevonStateTimer = 2.0;
+      }
+    }
+
+    this.drevon.root.position.copy(this.drevonPos);
+    this.drevon.auraRing.position.y = groundHeightAt(this.drevonPos.x, this.drevonPos.z, this.worldId) - this.drevonPos.y + 0.08;
+  }
+
+  private updateGoblins(dt: number, time: number): void {
+    let activeAttackers = 0;
+    for (const g of this.goblins) {
+      if (g.state === 'windup' || g.state === 'attack') activeAttackers++;
+    }
+
+    for (let i = this.goblins.length - 1; i >= 0; i--) {
+      const g = this.goblins[i];
+      if (g.hitFlash > 0) {
+        g.hitFlash -= dt;
+        for (const m of g.rig.hitFlashMaterials) {
+          m.emissive.setHex(g.hitFlash > 0 ? 0xffffff : 0x000000);
+          m.emissiveIntensity = g.hitFlash > 0 ? 0.9 : 0;
+        }
+      }
+
+      if (g.state === 'ko') {
+        g.koTimer -= dt;
+        g.rig.bodyGroup.rotation.x = Math.min(Math.PI / 2, g.rig.bodyGroup.rotation.x + dt * 5.2);
+        const s = Math.max(0.01, g.koTimer / 0.48);
+        g.rig.bodyGroup.scale.setScalar(s);
+        if (g.koTimer <= 0) {
+          this.actorGroup.remove(g.rig.root);
+          this.goblins.splice(i, 1);
+        }
+        continue;
+      }
+
+      const dx = this.playerPos.x - g.pos.x;
+      const dz = this.playerPos.z - g.pos.z;
+      const dist = Math.hypot(dx, dz);
+      g.yaw = Math.atan2(dx, dz);
+      g.rig.root.rotation.y = g.yaw;
+
+      const ringMat = g.rig.telegraphRing.material as THREE.MeshBasicMaterial;
+      g.stateTimer -= dt;
+
+      // Distinct policies per archetype:
+      // 1. chaser: rapid flank & melee lunge
+      // 2. ranged: kites around 8-12m and shoots violet stones
+      // 3. brute: steady shielded advance with heavy slam
+      if (g.state === 'approach' || g.state === 'idle') {
+        ringMat.opacity = 0;
+        const desiredRange = g.variant === 'ranged' ? 9.5 : g.variant === 'brute' ? 2.3 : 1.9;
+        const moveSpd = g.variant === 'chaser' ? 5.2 : g.variant === 'ranged' ? 3.8 : 3.2;
+
+        if (g.variant === 'ranged' && dist < 6.2) {
+          // Kite away from player
+          g.vel.x = THREE.MathUtils.lerp(g.vel.x, -(dx / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
+          g.vel.z = THREE.MathUtils.lerp(g.vel.z, -(dz / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
+        } else if (dist > desiredRange) {
+          g.vel.x = THREE.MathUtils.lerp(g.vel.x, (dx / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
+          g.vel.z = THREE.MathUtils.lerp(g.vel.z, (dz / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
+        } else {
+          g.vel.x *= 0.85;
+          g.vel.z *= 0.85;
+          if (g.stateTimer <= 0 && activeAttackers < 2) {
+            activeAttackers++;
+            g.state = 'windup';
+            g.stateTimer = g.variant === 'brute' ? 0.62 : 0.45;
+          }
+        }
+      } else if (g.state === 'windup') {
+        g.vel.multiplyScalar(0.84);
+        ringMat.opacity = 0.55 + Math.sin(time * 24) * 0.25;
+        g.rig.rightArm.rotation.x = -1.6;
+        if (g.stateTimer <= 0) {
+          g.state = 'attack';
+          g.stateTimer = 0.25;
+          ringMat.opacity = 0;
+
+          if (g.variant === 'ranged') {
+            const dir = new THREE.Vector3(dx, 0.15, dz).normalize();
+            const mesh = new THREE.Mesh(
+              new THREE.OctahedronGeometry(0.18, 0),
+              new THREE.MeshBasicMaterial({ color: 0xd966ff })
+            );
+            const start = g.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
+            mesh.position.copy(start);
+            this.fxGroup.add(mesh);
+            this.projectiles.push({
+              mesh,
+              pos: start,
+              vel: dir.multiplyScalar(11.5),
+              fromPlayer: false,
+              damage: 9,
+              life: 2.0,
+            });
+          } else {
+            // Lunge melee hit check
+            g.vel.x = (dx / Math.max(0.1, dist)) * 6.5;
+            g.vel.z = (dz / Math.max(0.1, dist)) * 6.5;
+            if (dist <= (g.variant === 'brute' ? 2.9 : 2.35)) {
+              this.damagePlayer(g.variant === 'brute' ? 14 : 9);
+            }
+          }
+        }
+      } else if (g.state === 'attack') {
+        g.rig.rightArm.rotation.x = 0.7;
+        if (g.stateTimer <= 0) {
+          g.state = 'recover';
+          g.stateTimer = 0.95;
+        }
+      } else if (g.state === 'recover') {
+        g.vel.multiplyScalar(0.86);
+        g.rig.rightArm.rotation.x = THREE.MathUtils.lerp(g.rig.rightArm.rotation.x, 0, 1 - Math.exp(-8 * dt));
+        if (g.stateTimer <= 0) {
+          g.state = 'approach';
+          g.stateTimer = 0.65;
+        }
+      }
+
+      g.pos.addScaledVector(g.vel, dt);
+      g.pos.y = groundHeightAt(g.pos.x, g.pos.z, this.worldId);
+
+      const spd = Math.hypot(g.vel.x, g.vel.z);
+      g.gaitPhase += spd * dt * 2.5;
+      g.rig.leftLeg.rotation.x = Math.sin(g.gaitPhase) * Math.min(0.65, spd * 0.14);
+      g.rig.rightLeg.rotation.x = -Math.sin(g.gaitPhase) * Math.min(0.65, spd * 0.14);
+      g.rig.root.position.copy(g.pos);
+    }
+
+    // Keep Prologue battle lively if all Duendecillos are cleared while Drevon still stands
+    if (this.phase === 'prologue_battle' && this.goblins.length === 0 && this.drevonPresent) {
+      this.spawnGoblin('chaser', -8, -8);
+      this.spawnGoblin('ranged', 8, -9);
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      p.mesh.rotation.y += dt * 7;
+
+      let hit = false;
+      if (p.fromPlayer) {
+        for (const g of this.goblins) {
+          if (g.state === 'ko') continue;
+          if (Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) < 1.15) {
+            this.damageGoblin(g, p.damage, false);
+            hit = true;
+            break;
+          }
+        }
+        if (!hit && this.phase === 'prologue_battle' && this.drevonPresent) {
+          if (Math.hypot(this.drevonPos.x - p.pos.x, this.drevonPos.z - p.pos.z) < 2.2) {
+            this.damageDrevon(p.damage);
+            hit = true;
+          }
+        }
+      } else {
+        if (Math.hypot(this.playerPos.x - p.pos.x, this.playerPos.z - p.pos.z) < 0.95) {
+          this.damagePlayer(p.damage);
+          hit = true;
+        }
+      }
+
+      if (hit || p.life <= 0) {
+        this.fxGroup.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateBrillanos(dt: number, time: number): void {
+    for (let i = this.brillanos.length - 1; i >= 0; i--) {
+      const b = this.brillanos[i];
+      if (b.collected) continue;
+      const cluster = b.mesh.getObjectByName('crystalCluster');
+      if (cluster) {
+        cluster.rotation.y += dt * 1.9;
+        cluster.position.y = 0.85 + Math.sin(time * 2.8 + b.phaseOffset) * 0.16;
+      }
+
+      if (this.phase === 'prologue_battle' || this.phase === 'act1_playing') {
+        const dist = Math.hypot(this.playerPos.x - b.pos.x, this.playerPos.z - b.pos.z);
+        if (dist < 1.65) {
+          b.collected = true;
+          this.actorGroup.remove(b.mesh);
+          this.brillanos.splice(i, 1);
+          this.brillanosCount++;
+          if (this.phase === 'act1_playing') {
+            this.act1BrillanosCollected++;
+          }
+          // Restores small amount of vitality too
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 10);
+          this.audio.playBrillanoCollect();
+          this.spawnParticleBurst(b.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 0x62f2ff, 4.6, 0.85);
+          this.emitHud();
+        }
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    let anyDirty = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = this.particles[i];
+      if (!p.active) continue;
+      anyDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        _mat4.makeScale(0, 0, 0);
+        this.particleMesh.setMatrixAt(i, _mat4);
+        continue;
+      }
+      p.vel.y -= 11.5 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      const t = p.life / p.maxLife;
+      const s = p.scale * t;
+      _mat4.compose(p.pos, _quat.identity(), _scaleVec.set(s, s, s));
+      this.particleMesh.setMatrixAt(i, _mat4);
+      this.particleMesh.setColorAt(i, p.color);
+    }
+    if (anyDirty) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) {
+        this.particleMesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  private updateGameplayCamera(dt: number): void {
+    const horizDist = Math.cos(this.camPitch) * this.camDist;
+    const vertDist = Math.sin(this.camPitch) * this.camDist + 1.9;
+
+    const desiredX = this.playerPos.x + Math.sin(this.camYaw) * horizDist;
+    const desiredZ = this.playerPos.z + Math.cos(this.camYaw) * horizDist;
+    const groundAtCam = groundHeightAt(desiredX, desiredZ, this.worldId);
+    const desiredY = Math.max(groundAtCam + 1.05, this.playerPos.y + vertDist);
+
+    const damp = 1 - Math.exp(-10 * dt);
+    this.camCurrentPos.lerp(_camDesired.set(desiredX, desiredY, desiredZ), damp);
+    this.camCurrentLook.lerp(
+      _lookTarget.set(this.playerPos.x, this.playerPos.y + (this.isCrouching ? 1.1 : 1.55), this.playerPos.z),
+      damp
+    );
+
+    this.camera.position.copy(this.camCurrentPos);
+    if (this.trauma > 0.01) {
+      const shake = this.trauma * this.trauma * 0.35;
+      this.camera.position.x += (Math.random() * 2 - 1) * shake;
+      this.camera.position.y += (Math.random() * 2 - 1) * shake;
+    }
+    this.camera.lookAt(this.camCurrentLook);
+  }
+
+  // ==================== INPUT & RESIZE HANDLERS ====================
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.repeat) return;
+    this.audio.unlock();
+
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.phase === 'prologue_battle' || this.phase === 'act1_playing') {
+        this.setPaused(!this.paused);
+      }
+      return;
+    }
+
+    if (this.paused || this.orientationBlocked) return;
+
+    if (
+      (e.code === 'Space' || e.code === 'Enter') &&
+      (this.phase === 'prologue_intro' || this.phase === 'prologue_twist' || this.phase === 'act1_wakeup')
+    ) {
+      this.skipActiveCinematic();
+      return;
+    }
+
+    this.keys.add(e.code);
+
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing') return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      this.jumpBufferTimer = 0.13;
+    } else if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+      this.isCrouching = !this.isCrouching;
+      this.emitHud();
+    } else if (e.code === 'KeyJ') {
+      this.startSwordAttack();
+    } else if (e.code === 'KeyK') {
+      this.castStaffBolt();
+    } else if (e.code === 'KeyE') {
+      this.castWhirlwindSpecial();
+    } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.isLockedOn = !this.isLockedOn;
+      this.emitHud();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+    if (e.code === 'Space' && this.playerVel.y > 4) {
+      this.playerVel.y *= 0.5;
+    }
+  };
+
+  private onMouseDown = (e: MouseEvent): void => {
+    if (this.paused || this.orientationBlocked) return;
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing') return;
+    if (e.target !== this.renderer.domElement) return;
+    this.audio.unlock();
+
+    if (e.button === 0) {
+      this.isMouseDragging = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.startSwordAttack();
+    } else if (e.button === 2) {
+      this.castStaffBolt();
+    }
+  };
+
+  private onMouseMove = (e: MouseEvent): void => {
+    if (this.paused || this.orientationBlocked) return;
+    if (this.phase !== 'prologue_battle' && this.phase !== 'act1_playing') return;
+
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.camYaw -= e.movementX * 0.0045;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0035, 0.08, 0.92);
+    } else if (this.isMouseDragging) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.camYaw -= dx * 0.0065;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.08, 0.92);
+    }
+  };
+
+  private onMouseUp = (): void => {
+    this.isMouseDragging = false;
+  };
+
+  private onContextMenu = (e: MouseEvent): void => {
+    if (e.target === this.renderer.domElement) {
+      e.preventDefault();
+    }
+  };
+
+  private onWindowBlur = (): void => {
+    this.keys.clear();
+    this.isMouseDragging = false;
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('blur', this.onWindowBlur);
+  }
+
+  private handleResize(): void {
+    const width = Math.max(this.container.clientWidth, 320);
+    const height = Math.max(this.container.clientHeight, 200);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  private emitHud(): void {
+    let objectiveTitle = '';
+    let objectiveDetail = '';
+    if (this.phase === 'prologue_intro') {
+      objectiveTitle = 'Prólogo · El Asalto al Santuario';
+      objectiveDetail = 'Drevon ataca el altar de los Brillanos';
+    } else if (this.phase === 'prologue_battle') {
+      objectiveTitle = 'Prólogo · Defiende los Brillanos';
+      objectiveDetail = 'Derrota a Drevon y a sus duendecillos junto a Nadia';
+    } else if (this.phase === 'prologue_twist') {
+      objectiveTitle = 'Prólogo · El Secuestro de Nadia';
+      objectiveDetail = '¡Drevon escapa hacia las Tierras Fracturadas!';
+    } else if (this.phase === 'act1_wakeup') {
+      objectiveTitle = 'Acto I · El Claro del Alba';
+      objectiveDetail = 'Despiertas en el Valle de los Ecos...';
+    } else if (this.phase === 'act1_playing' || this.phase === 'act1_complete') {
+      objectiveTitle = 'Acto I · El Despertar del Claro del Alba';
+      objectiveDetail = `Brillanos ${this.act1BrillanosCollected}/${this.act1BrillanosTarget} · Exploradores ${this.act1EnemiesDefeated}/${this.act1EnemiesTarget}`;
+    }
+
+    this.onHudUpdate({
+      phase: this.phase,
+      worldId: this.worldId,
+      paused: this.paused,
+      playerHp: Math.round(this.playerHp),
+      playerMaxHp: this.playerMaxHp,
+      stamina: Math.round(this.stamina),
+      brillanos: this.brillanosCount,
+      act1BrillanosTarget: this.act1BrillanosTarget,
+      act1BrillanosCollected: this.act1BrillanosCollected,
+      defeatedEnemies: this.defeatedEnemies,
+      act1EnemiesTarget: this.act1EnemiesTarget,
+      act1EnemiesDefeated: this.act1EnemiesDefeated,
+      isCrouching: this.isCrouching,
+      isLockedOn: this.isLockedOn,
+      activeWeapon: this.activeWeapon,
+      drevonHp: Math.round(this.drevonHp),
+      drevonMaxHp: this.drevonMaxHp,
+      showBossBar: this.phase === 'prologue_battle' && this.drevonPresent,
+      nadiaPresent: this.nadiaPresent,
+      objectiveTitle,
+      objectiveDetail,
+      subtitle: this.settings.subtitlesEnabled ? this.subtitle : null,
+      blackFadeOpacity: this.blackFadeOpacity,
+      narrativeOverlayText: this.narrativeOverlayText,
+      canSkipCinematic:
+        this.phase === 'prologue_intro' ||
+        this.phase === 'prologue_twist' ||
+        this.phase === 'act1_wakeup',
+      elapsedSeconds: Math.round(this.elapsedSeconds),
+      damageTaken: Math.round(this.damageTaken),
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('blur', this.onWindowBlur);
+    this.audio.dispose();
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
