@@ -15,15 +15,19 @@ export type DeviceKind = 'desktop' | 'tablet' | 'mobile';
 
 export type Act1Tramo = 1 | 2 | 3 | 4 | 5;
 
+export type Act1SectorId = 'central' | 'oeste' | 'este' | 'sur' | 'norte';
+
+export type EnemyArchetype = 'scout' | 'shield' | 'lancer';
+
 export interface GameSettings {
-  brightness: number; // 0.6 to 1.8, default 1.05
+  brightness: number; // 0.6 to 1.8, default 1.08
   musicEnabled: boolean;
   subtitlesEnabled: boolean;
   forceTouchControls: boolean | null; // null = auto detect
 }
 
 export interface SubtitleState {
-  speaker: 'ARANEL' | 'NADIA' | 'DREVON' | 'BRAM' | 'NARRADOR' | '';
+  speaker: 'ARANEL' | 'NADIA' | 'DREVON' | 'BRAM' | 'EXPLORADOR' | 'NARRADOR' | '';
   text: string;
   accent?: 'crimson' | 'cyan' | 'violet' | 'gold' | 'emerald';
 }
@@ -47,17 +51,35 @@ export interface BrillanoShopItem {
 }
 
 export interface Act1ProgressData {
+  // Open 5-Sector Zelda Region progress
+  currentSector: Act1SectorId;
+  campVisited: boolean;
+  shopPurchasedInCamp: boolean;
+  explorerTalked: boolean;
+  bridgeLowered: boolean;
+  westTorchesSolved: boolean;
+  westKeyCollected: boolean;
+  eastAmbushWave: number; // 0 = not started, 1 = Wave 1, 2 = Wave 2
+  eastAmbushWave1Cleared: boolean;
+  eastAmbushCleared: boolean;
+  eastWalkwayLowered: boolean;
+  eastKeyCollected: boolean;
+  southRelicsCollected: string[]; // 0..3 relic IDs
+  southQuestCompleted: boolean;
+  northDoorOpened: boolean;
+  northBlocksSolved: boolean;
+  northCrystalsSolved: boolean;
+  northGuardianDefeated: boolean;
+  nadiaClueFound: boolean;
+  // Legacy summary counters kept in sync for backwards compatibility
   tramo: Act1Tramo;
   tramo1EnemiesDefeated: number;
   tramo1BrillanosCollected: number;
-  campVisited: boolean;
-  shopPurchasedInCamp: boolean;
-  puzzleSwitchesActivated: number; // 0..3
-  ambushWave: number; // 0 = not started, 1 = Wave 1 active, 2 = Wave 2 active/complete
+  puzzleSwitchesActivated: number;
+  ambushWave: number;
   ambushWave1Cleared: boolean;
   ambushDefeated: boolean;
   relicCollected: boolean;
-  nadiaClueFound: boolean;
 }
 
 export interface SaveData {
@@ -88,11 +110,61 @@ export interface CampaignActInfo {
   playable: boolean;
 }
 
+export type InteractPromptId =
+  | 'camp_merchant'
+  | 'camp_explorer'
+  | 'bridge_mechanism'
+  | 'west_key_chest'
+  | 'east_walkway_switch'
+  | 'east_key_chest'
+  | 'north_sealed_door'
+  | 'nadia_clue'
+  | 'northern_gate';
+
 export interface InteractPromptState {
-  id: 'camp_merchant' | 'nadia_clue' | 'northern_gate';
+  id: InteractPromptId;
   label: string;
   hintDesktop: string;
   hintTouch: string;
+}
+
+export type MinimapMarkerKind =
+  | 'camp'
+  | 'explorer'
+  | 'bridge'
+  | 'key'
+  | 'relic'
+  | 'gate'
+  | 'mirador'
+  | 'torch'
+  | 'switch'
+  | 'enemy';
+
+export interface MinimapMarker {
+  id: string;
+  x: number;
+  z: number;
+  kind: MinimapMarkerKind;
+  completed?: boolean;
+}
+
+export interface MinimapSnapshot {
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  camYaw: number;
+  sector: Act1SectorId;
+  sectorLabel: string;
+  bridgeLowered: boolean;
+  eastWalkwayLowered: boolean;
+  northDoorOpened: boolean;
+  markers: MinimapMarker[];
+}
+
+export interface ActivePuzzleTimer {
+  label: string;
+  remaining: number;
+  total: number;
 }
 
 export interface HudSnapshot {
@@ -108,6 +180,16 @@ export interface HudSnapshot {
   act1Tramo: Act1Tramo;
   act1TramoLabel: string;
   act1Progress: Act1ProgressData;
+  act1Sector: Act1SectorId;
+  act1SectorLabel: string;
+  runicKeysCount: number;
+  runicKeysTotal: number;
+  southRelicsCount: number;
+  southRelicsTotal: number;
+  mainQuestSummary: string;
+  sideQuestSummary: string;
+  activePuzzleTimer: ActivePuzzleTimer | null;
+  minimap: MinimapSnapshot | null;
   act1BrillanosTarget: number;
   act1BrillanosCollected: number;
   defeatedEnemies: number;
@@ -143,7 +225,7 @@ export interface HudSnapshot {
 
 export interface TouchInputState {
   moveX: number; // -1..1
-  moveY: number; // -1..1 (forward is -1 or +1 normalized cleanly)
+  moveY: number; // -1..1
   lookX: number; // -1..1
   lookY: number; // -1..1
 }

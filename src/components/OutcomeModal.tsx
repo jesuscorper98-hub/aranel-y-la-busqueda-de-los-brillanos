@@ -37,12 +37,12 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             isVictory ? 'text-[#ffe082]' : 'text-[#ff7b7b]'
           }`}
         >
-          {isVictory ? 'ACTO I · HORA 1 COMPLETADA' : 'HAS CAÍDO EN COMBATE'}
+          {isVictory ? 'ACTO I · REGIÓN DEL ALBA COMPLETADA' : 'HAS CAÍDO EN COMBATE'}
         </h2>
 
         <p className="mt-2 text-sm text-[#d6cebf] leading-relaxed">
           {isVictory
-            ? 'Has superado las 2 oleadas del Cañón y vencido al Centinela Korvak, alcanzado el Mirador del Alba y hallado el rastro de Nadia con tu progreso guardado.'
+            ? 'Has reunido las 2 Llaves Rúnicas, bajado el Puente Norte, superado el Santuario de Prueba venciendo al Centinela Korvak y hallado el rastro de Nadia en el Mirador.'
             : 'Los siervos de Drevon te han superado. Levántate de nuevo y defiende los Brillanos.'}
         </p>
 

@@ -7,6 +7,7 @@ interface TouchControlsProps {
   deviceKind: DeviceKind;
   isCrouching: boolean;
   isLockedOn: boolean;
+  hasMinimap?: boolean;
   interactPrompt?: InteractPromptState | null;
   elixirs?: number;
   onJoystickChange: (partial: Partial<TouchInputState>) => void;
@@ -35,11 +36,32 @@ function isTouchOnInteractiveControl(target: EventTarget | null): boolean {
   return Boolean(target.closest('button, [data-touch-button="true"], [role="button"], input, a, select'));
 }
 
+function getTouchInteractLabel(prompt: InteractPromptState): string {
+  switch (prompt.id) {
+    case 'camp_merchant':
+      return 'HABLAR · BRAM';
+    case 'camp_explorer':
+      return 'HABLAR · EXPLORADOR';
+    case 'bridge_mechanism':
+      return 'BAJAR PUENTE';
+    case 'west_key_chest':
+    case 'east_key_chest':
+      return 'ABRIR COFRE';
+    case 'east_walkway_switch':
+      return 'BAJAR PASARELA';
+    case 'north_sealed_door':
+      return 'ABRIR PUERTA';
+    default:
+      return 'EXAMINAR';
+  }
+}
+
 export const TouchControls: React.FC<TouchControlsProps> = ({
   visible,
   deviceKind,
   isCrouching,
   isLockedOn,
+  hasMinimap = false,
   interactPrompt = null,
   elixirs = 0,
   onJoystickChange,
@@ -204,8 +226,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         data-testid="touch-controls"
         className="fixed inset-0 z-25 pointer-events-none flex flex-col justify-between px-3 py-2.5 sm:p-5"
       >
-        {/* Top Shoulder Triggers: ZL (Left) · ZR (Right), cleanly offset below corner HUD */}
-        <div className="flex items-start justify-between pt-20 sm:pt-20">
+        {/* Top Shoulder Triggers: ZL (Left) · ZR (Right), cleanly offset below corner HUD & clear of Minimap */}
+        <div
+          className={`flex items-start justify-between ${
+            hasMinimap ? 'pt-[108px] sm:pt-28' : 'pt-20 sm:pt-20'
+          }`}
+        >
           <div className="flex flex-col items-start gap-2">
             <button
               type="button"
@@ -237,12 +263,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 }}
                 className="pointer-events-auto rounded-lg px-3.5 py-1.5 font-display text-[11px] sm:text-xs font-bold tracking-wider bg-[#12382c]/95 border border-[#6effb2] text-[#eafff4] touch-none"
               >
-                {interactPrompt.id === 'camp_merchant' ? 'HABLAR · BRAM' : 'EXAMINAR'}
+                {getTouchInteractLabel(interactPrompt)}
               </button>
             )}
           </div>
 
-          <div className="flex flex-col items-end gap-2">
+          <div
+            className={`flex flex-col items-end gap-2 ${
+              hasMinimap ? 'mr-[98px] sm:mr-[128px]' : ''
+            }`}
+          >
             <button
               type="button"
               data-touch-button="true"

@@ -51,6 +51,8 @@ export interface GoblinRig {
   leftKnee?: THREE.Group;
   rightKnee?: THREE.Group;
   telegraphRing: THREE.Mesh;
+  telegraphLine?: THREE.Mesh;
+  shieldMesh?: THREE.Group;
   baseEmissiveIntensity: number;
   materials: THREE.Material[];
   hitFlashMaterials: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial>;
@@ -1454,12 +1456,15 @@ export function createDrevonRig(textures: ProceduralTextures): DrevonRig {
  */
 export function createGoblinRig(
   variant: 'chaser' | 'ranged' | 'brute',
-  textures: ProceduralTextures
+  textures: ProceduralTextures,
+  tacticalArchetype?: 'scout' | 'shield' | 'lancer'
 ): GoblinRig {
   const root = new THREE.Group();
-  const scale = variant === 'brute' ? 1.28 : variant === 'ranged' ? 0.94 : 1.0;
+  const isShield = tacticalArchetype === 'shield';
+  const isLancer = tacticalArchetype === 'lancer';
+  const scale = isShield ? 1.32 : variant === 'brute' ? 1.28 : isLancer ? 1.06 : variant === 'ranged' ? 0.94 : 1.0;
   root.scale.setScalar(scale);
-  root.add(createContactShadow(0.62, textures, 0.7));
+  root.add(createContactShadow(isShield ? 0.78 : 0.62, textures, 0.72));
 
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -1623,7 +1628,86 @@ export function createGoblinRig(
   const rightArm = makeGoblinArm(false);
   bodyGroup.add(leftArm, rightArm);
 
-  if (variant === 'ranged') {
+  let shieldMesh: THREE.Group | undefined;
+  let telegraphLine: THREE.Mesh | undefined;
+
+  if (isShield) {
+    // Heavy iron & bronze tower shield mounted on left arm for Centinela con Escudo
+    const shieldGroup = new THREE.Group();
+    shieldGroup.position.set(-0.08, -0.22, 0.36);
+    shieldGroup.rotation.y = 0.25;
+
+    const plateMat = new THREE.MeshStandardMaterial({
+      color: 0x3a424e,
+      roughness: 0.38,
+      metalness: 0.82,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xd8a846,
+      roughness: 0.3,
+      metalness: 0.78,
+    });
+    const shieldBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.02, 0.1), plateMat);
+    shieldBody.castShadow = true;
+    shieldGroup.add(shieldBody);
+
+    const borderTop = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.08, 0.13), trimMat);
+    borderTop.position.y = 0.49;
+    shieldGroup.add(borderTop);
+
+    const borderBot = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.13), trimMat);
+    borderBot.position.y = -0.49;
+    shieldGroup.add(borderBot);
+
+    const bossEmblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), trimMat);
+    bossEmblem.scale.set(1, 1.3, 0.55);
+    bossEmblem.position.set(0, 0.04, 0.06);
+    shieldGroup.add(bossEmblem);
+
+    leftArm.add(shieldGroup);
+    shieldMesh = shieldGroup;
+
+    // War mace on right arm
+    const maceShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.95, 8), woodMat);
+    maceShaft.position.set(0, -0.14, 0.26);
+    maceShaft.rotation.x = Math.PI * 0.36;
+    rightArm.add(maceShaft);
+    const maceHead = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), plateMat);
+    maceHead.position.set(0, 0.18, 0.56);
+    rightArm.add(maceHead);
+  } else if (isLancer) {
+    // Dark runic spear + glowing violet ground telegraph line
+    const spearShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 1.85, 8), woodMat);
+    spearShaft.position.set(0, -0.12, 0.42);
+    spearShaft.rotation.x = Math.PI * 0.44;
+    rightArm.add(spearShaft);
+    const spearTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.085, 0.42, 6),
+      new THREE.MeshStandardMaterial({
+        color: 0xd068ff,
+        emissive: 0x9e34ff,
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+        metalness: 0.5,
+      })
+    );
+    spearTip.rotation.x = Math.PI * 0.44;
+    spearTip.position.set(0, 0.06, 1.34);
+    rightArm.add(spearTip);
+
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b78,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    telegraphLine = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 9.6), lineMat);
+    telegraphLine.rotation.x = -Math.PI / 2;
+    telegraphLine.position.set(0, 0.08, 5.2);
+    telegraphLine.visible = false;
+    root.add(telegraphLine);
+  } else if (variant === 'ranged') {
     const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 1.15, 8), woodMat);
     staff.position.set(0, -0.20, 0.24);
     staff.rotation.x = Math.PI * 0.35;
@@ -1655,7 +1739,7 @@ export function createGoblinRig(
   const telegraphRing = new THREE.Mesh(
     new THREE.RingGeometry(0.45, 0.78, 22),
     new THREE.MeshBasicMaterial({
-      color: 0xff5a36,
+      color: isShield ? 0xffb236 : 0xff5a36,
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
@@ -1677,6 +1761,8 @@ export function createGoblinRig(
     leftKnee,
     rightKnee,
     telegraphRing,
+    telegraphLine,
+    shieldMesh,
     baseEmissiveIntensity: 0,
     materials: hitFlashMaterials,
     hitFlashMaterials,
@@ -2758,5 +2844,536 @@ export function createZoneBarrierGate(
   group.add(barrierWall);
   return { group, barrierWall, sealCrystal };
 }
+
+export interface InjuredExplorerRef {
+  group: THREE.Group;
+  beaconMesh: THREE.Mesh;
+}
+
+/** Central Camp NPC: Wounded scout seated beside lantern & pack, offering Main + Side Quests */
+export function createInjuredExplorerNpc(textures: ProceduralTextures): InjuredExplorerRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(1.65, textures, 0.52));
+
+  const stoneMat = makeToonMat(textures, { color: 0x8d9288, map: textures.stoneMap });
+  const cloakMat = makeToonMat(textures, { color: 0x2c6454 });
+  const leatherMat = makeToonMat(textures, { color: 0x6b4528, map: textures.barkMap });
+  const skinMat = makeToonMat(textures, { color: 0xf2ccb0 });
+  const bandageMat = makeToonMat(textures, { color: 0xf4eee0 });
+
+  // Stone boulder the explorer rests against
+  const seatRock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), stoneMat);
+  seatRock.scale.set(1.25, 0.75, 1.0);
+  seatRock.position.set(0, 0.42, -0.48);
+  seatRock.castShadow = true;
+  group.add(seatRock);
+
+  // Seated legs + wrapped bandage on right shin
+  const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.52, 6, 10), leatherMat);
+  legL.rotation.set(Math.PI * 0.42, 0.25, 0);
+  legL.position.set(-0.22, 0.22, 0.32);
+  group.add(legL);
+
+  const legR = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.52, 6, 10), leatherMat);
+  legR.rotation.set(Math.PI * 0.45, -0.22, 0);
+  legR.position.set(0.22, 0.22, 0.34);
+  group.add(legR);
+
+  const bandage = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.26, 10), bandageMat);
+  bandage.rotation.x = Math.PI * 0.45;
+  bandage.position.set(0.24, 0.24, 0.42);
+  group.add(bandage);
+
+  // Ranger torso + traveler hood + head
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.68, 14), cloakMat);
+  torso.position.set(0, 0.62, -0.05);
+  torso.castShadow = true;
+  group.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), skinMat);
+  head.position.set(0, 1.12, -0.02);
+  group.add(head);
+
+  const hood = new THREE.Mesh(
+    new THREE.SphereGeometry(0.235, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    cloakMat
+  );
+  hood.position.set(0, 1.15, -0.04);
+  group.add(hood);
+
+  // Explorer backpack + warm brass campfire lantern beside him
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.52, 0.28), leatherMat);
+  pack.position.set(0.74, 0.28, -0.18);
+  pack.rotation.y = -0.35;
+  pack.castShadow = true;
+  group.add(pack);
+
+  const lanternBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.18, 0.14, 10),
+    new THREE.MeshStandardMaterial({ color: 0x5c462e, roughness: 0.45, metalness: 0.7 })
+  );
+  lanternBase.position.set(-0.74, 0.08, 0.36);
+  group.add(lanternBase);
+
+  const lanternGlass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.11, 0.28, 10),
+    new THREE.MeshStandardMaterial({
+      color: 0xffe08a,
+      emissive: 0xffa632,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    })
+  );
+  lanternGlass.position.set(-0.74, 0.28, 0.36);
+  group.add(lanternGlass);
+
+  // Floating emerald-gold quest beacon overhead
+  const beaconMesh = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.22, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xffe46b,
+      emissive: 0x38e59b,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+    })
+  );
+  beaconMesh.position.set(0, 2.1, 0);
+  group.add(beaconMesh);
+
+  return { group, beaconMesh };
+}
+
+export interface DrawbridgeMechanismRef {
+  group: THREE.Group;
+  wheelMesh: THREE.Group;
+  indicatorMat: THREE.MeshStandardMaterial;
+}
+
+/** Mechanical runic crank pedestal that lowers the Northern Drawbridge or East Quarry Walkway */
+export function createDrawbridgeMechanism(textures: ProceduralTextures): DrawbridgeMechanismRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(1.1, textures, 0.55));
+
+  const stoneMat = makeToonMat(textures, { color: 0x9b9f96, map: textures.stoneMap });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.42, metalness: 0.8 });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.05, 1.15), stoneMat);
+  base.position.y = 0.525;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  group.add(base);
+
+  const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.9, 12), ironMat);
+  housing.rotation.z = Math.PI / 2;
+  housing.position.set(0, 1.32, 0);
+  group.add(housing);
+
+  const wheelMesh = new THREE.Group();
+  wheelMesh.position.set(0, 1.32, 0.48);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.065, 8, 18), ironMat);
+  wheelMesh.add(rim);
+  for (let i = 0; i < 4; i++) {
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.96, 8), ironMat);
+    spoke.rotation.z = (i * Math.PI) / 4;
+    wheelMesh.add(spoke);
+  }
+  group.add(wheelMesh);
+
+  const indicatorMat = new THREE.MeshStandardMaterial({
+    color: 0xff9a38,
+    emissive: 0xff6218,
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
+  });
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), indicatorMat);
+  gem.position.set(0, 1.98, 0);
+  group.add(gem);
+
+  return { group, wheelMesh, indicatorMat };
+}
+
+export interface DrawbridgeDeckRef {
+  hingeGroup: THREE.Group;
+  deckGroup: THREE.Group;
+}
+
+/** Hinged timber-and-iron drawbridge deck extending along -Z from its hinge pivot */
+export function createDrawbridgeDeck(
+  textures: ProceduralTextures,
+  width = 11.4,
+  length = 20.5
+): DrawbridgeDeckRef {
+  const hingeGroup = new THREE.Group();
+  const deckGroup = new THREE.Group();
+  hingeGroup.add(deckGroup);
+
+  const woodMat = makeToonMat(textures, { color: 0x7c5432, map: textures.barkMap });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x454d58, roughness: 0.45, metalness: 0.8 });
+  const runeMat = new THREE.MeshStandardMaterial({
+    color: 0x58e4ff,
+    emissive: 0x26b4e8,
+    emissiveIntensity: 0.9,
+    roughness: 0.25,
+  });
+
+  // Main wooden deck slab extending from z=0 to z=-length
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.52, length), woodMat);
+  slab.position.set(0, -0.22, -length * 0.5);
+  slab.castShadow = true;
+  slab.receiveShadow = true;
+  deckGroup.add(slab);
+
+  // Heavy side iron rails + carved posts
+  for (const sx of [-1, 1]) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.82, length), ironMat);
+    beam.position.set(sx * (width * 0.5 - 0.24), 0.16, -length * 0.5);
+    beam.castShadow = true;
+    deckGroup.add(beam);
+
+    for (let p = 0; p < 4; p++) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.25, 0.36), ironMat);
+      post.position.set(sx * (width * 0.5 - 0.24), 0.52, -2.5 - p * ((length - 5) / 3));
+      deckGroup.add(post);
+    }
+  }
+
+  // Cross iron straps + runic centerline strip
+  const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, length - 1.5), runeMat);
+  runeStrip.position.set(0, 0.06, -length * 0.5);
+  deckGroup.add(runeStrip);
+
+  return { hingeGroup, deckGroup };
+}
+
+export interface RunicTorchBrazierRef {
+  group: THREE.Group;
+  flameGroup: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+/** West Deep Grove timed puzzle: carved stone torch brazier with toggleable radiant flame */
+export function createRunicTorchBrazier(textures: ProceduralTextures): RunicTorchBrazierRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(0.95, textures, 0.55));
+
+  const stoneMat = makeToonMat(textures, { color: 0x869084, map: textures.stoneMap });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x3f464e, roughness: 0.45, metalness: 0.78 });
+
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 1.35, 10), stoneMat);
+  ped.position.y = 0.675;
+  ped.castShadow = true;
+  group.add(ped);
+
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.38, 0.42, 12), ironMat);
+  bowl.position.y = 1.52;
+  bowl.castShadow = true;
+  group.add(bowl);
+
+  const coals = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.54, 0.54, 0.14, 10),
+    new THREE.MeshStandardMaterial({ color: 0x3b261c, emissive: 0x441608, emissiveIntensity: 0.45 })
+  );
+  coals.position.y = 1.66;
+  group.add(coals);
+
+  const flameGroup = new THREE.Group();
+  flameGroup.position.y = 1.78;
+  const outerFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.46, 1.25, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff9a28, transparent: true, opacity: 0.9 })
+  );
+  outerFlame.position.y = 0.56;
+  flameGroup.add(outerFlame);
+  const innerFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.24, 0.85, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfff08a })
+  );
+  innerFlame.position.y = 0.42;
+  flameGroup.add(innerFlame);
+  flameGroup.visible = false;
+  group.add(flameGroup);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xff8a30,
+    transparent: true,
+    opacity: 0.68,
+    side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.94, 20), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  group.add(ring);
+
+  return { group, flameGroup, ringMat };
+}
+
+export interface RunicChestRef {
+  group: THREE.Group;
+  lidPivot: THREE.Group;
+  glowMesh: THREE.Mesh;
+}
+
+/** Ornate Zelda treasure chest holding a Runic Key */
+export function createRunicChest(textures: ProceduralTextures): RunicChestRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(1.35, textures, 0.58));
+
+  const woodMat = makeToonMat(textures, { color: 0x6f4324, map: textures.barkMap });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xe2b444, roughness: 0.28, metalness: 0.82 });
+  const cyanGemMat = new THREE.MeshStandardMaterial({
+    color: 0x62f2ff,
+    emissive: 0x26c6ff,
+    emissiveIntensity: 1.5,
+    roughness: 0.15,
+  });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.88, 1.12), woodMat);
+  body.position.y = 0.44;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  for (const sx of [-0.72, 0.72]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 1.18), goldMat);
+    band.position.set(sx, 0.45, 0);
+    group.add(band);
+  }
+
+  const lockPlate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.08), goldMat);
+  lockPlate.position.set(0, 0.66, 0.58);
+  group.add(lockPlate);
+
+  const lockGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), cyanGemMat);
+  lockGem.position.set(0, 0.66, 0.64);
+  group.add(lockGem);
+
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.88, -0.56);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.76, 12, 1, false, 0, Math.PI), woodMat);
+  lid.rotation.z = Math.PI / 2;
+  lid.position.set(0, 0, 0.56);
+  lid.castShadow = true;
+  lidPivot.add(lid);
+  group.add(lidPivot);
+
+  const glowMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.52, 4.2, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x6ef2ff, transparent: true, opacity: 0.34, depthWrite: false })
+  );
+  glowMesh.position.y = 2.4;
+  group.add(glowMesh);
+
+  return { group, lidPivot, glowMesh };
+}
+
+/** Cracked quarry boulder with golden Brillano seams (destructible in East Sector) */
+export function createCrackedBoulder(textures: ProceduralTextures): THREE.Group {
+  const group = new THREE.Group();
+  group.add(createContactShadow(1.35, textures, 0.56));
+
+  const rockMat = makeToonMat(textures, { color: 0x7c7468, map: textures.stoneMap });
+  const veinMat = new THREE.MeshStandardMaterial({
+    color: 0xffd652,
+    emissive: 0xff9a1a,
+    emissiveIntensity: 1.25,
+    roughness: 0.22,
+  });
+
+  const mainRock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.18, 1), rockMat);
+  mainRock.scale.set(1.08, 0.92, 1.0);
+  mainRock.position.y = 0.88;
+  mainRock.castShadow = true;
+  mainRock.receiveShadow = true;
+  group.add(mainRock);
+
+  for (let i = 0; i < 3; i++) {
+    const vein = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), veinMat);
+    const ang = i * 2.1 + 0.4;
+    vein.scale.set(0.55, 1.45, 0.55);
+    vein.position.set(Math.cos(ang) * 0.82, 0.96 + (i % 2) * 0.22, Math.sin(ang) * 0.82);
+    vein.rotation.set(0.3, ang, 0.45);
+    group.add(vein);
+  }
+
+  return group;
+}
+
+export interface LostRelicPedestalRef {
+  group: THREE.Group;
+  relicMesh: THREE.Group;
+}
+
+/** South Sunken Ruins side-quest collectible: mossy stone plinth + spinning emerald-gold relic */
+export function createLostRelicPedestal(textures: ProceduralTextures): LostRelicPedestalRef {
+  const group = new THREE.Group();
+  group.add(createContactShadow(1.05, textures, 0.52));
+
+  const stoneMat = makeToonMat(textures, { color: 0x7f8e7e, map: textures.stoneMap });
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.72, 0.76, 12), stoneMat);
+  plinth.position.y = 0.38;
+  plinth.castShadow = true;
+  group.add(plinth);
+
+  const relicMesh = new THREE.Group();
+  relicMesh.position.y = 1.48;
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf4c84c,
+    emissive: 0xc28014,
+    emissiveIntensity: 0.75,
+    roughness: 0.22,
+    metalness: 0.82,
+  });
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: 0x4cf4b4,
+    emissive: 0x18c882,
+    emissiveIntensity: 1.4,
+    roughness: 0.16,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.065, 8, 18), goldMat);
+  relicMesh.add(ring);
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), gemMat);
+  relicMesh.add(core);
+  group.add(relicMesh);
+
+  return { group, relicMesh };
+}
+
+export interface SealedRunicDoorRef {
+  group: THREE.Group;
+  leftDoor: THREE.Mesh;
+  rightDoor: THREE.Mesh;
+  socket1Mat: THREE.MeshStandardMaterial;
+  socket2Mat: THREE.MeshStandardMaterial;
+}
+
+/** Monumental Northern Ruins Sealed Door requiring 2 Runic Keys */
+export function createSealedRunicDoor(textures: ProceduralTextures): SealedRunicDoorRef {
+  const group = new THREE.Group();
+  const stoneMat = makeToonMat(textures, { color: 0x8c928c, map: textures.stoneMap });
+  const darkStoneMat = makeToonMat(textures, { color: 0x5c646c, map: textures.stoneMap });
+
+  // Heavy flanking temple piers + lintel
+  for (const sx of [-1, 1]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 7.6, 2.8), stoneMat);
+    pier.position.set(sx * 5.8, 3.8, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    group.add(pier);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(15.6, 2.2, 3.2), stoneMat);
+  lintel.position.set(0, 7.8, 0);
+  lintel.castShadow = true;
+  group.add(lintel);
+
+  // Twin sliding heavy stone door leaves
+  const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(4.1, 6.6, 1.4), darkStoneMat);
+  leftDoor.position.set(-2.05, 3.3, 0);
+  leftDoor.castShadow = true;
+  group.add(leftDoor);
+
+  const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(4.1, 6.6, 1.4), darkStoneMat);
+  rightDoor.position.set(2.05, 3.3, 0);
+  rightDoor.castShadow = true;
+  group.add(rightDoor);
+
+  // Two keyhole rune sockets on lintel (glow bright cyan once keys are collected)
+  const socket1Mat = new THREE.MeshStandardMaterial({
+    color: 0x3b4450,
+    emissive: 0x101820,
+    emissiveIntensity: 0.4,
+    roughness: 0.25,
+  });
+  const socket2Mat = socket1Mat.clone();
+  const s1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), socket1Mat);
+  s1.position.set(-2.2, 7.8, 1.75);
+  group.add(s1);
+  const s2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), socket2Mat);
+  s2.position.set(2.2, 7.8, 1.75);
+  group.add(s2);
+
+  return { group, leftDoor, rightDoor, socket1Mat, socket2Mat };
+}
+
+export interface PushableRunicBlockRef {
+  group: THREE.Group;
+  runeMat: THREE.MeshStandardMaterial;
+}
+
+/** North Sanctuary Trial pushable stone block (2.1m cube with bronze handles & glowing runes) */
+export function createPushableRunicBlock(textures: ProceduralTextures): PushableRunicBlockRef {
+  const group = new THREE.Group();
+  const stoneMat = makeToonMat(textures, { color: 0x76828a, map: textures.stoneMap });
+  const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xc29242, roughness: 0.35, metalness: 0.78 });
+  const runeMat = new THREE.MeshStandardMaterial({
+    color: 0xffb848,
+    emissive: 0xd87a16,
+    emissiveIntensity: 1.0,
+    roughness: 0.2,
+  });
+
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.1, 2.1), stoneMat);
+  cube.position.y = 1.05;
+  cube.castShadow = true;
+  cube.receiveShadow = true;
+  group.add(cube);
+
+  // Bronze corner trim & top glowing runic inlay
+  const topTrim = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 2.2), bronzeMat);
+  topTrim.position.y = 2.04;
+  group.add(topTrim);
+
+  const runeCore = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 1.15), runeMat);
+  runeCore.position.y = 2.14;
+  group.add(runeCore);
+
+  for (const ang of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.18), bronzeMat);
+    handle.position.set(Math.sin(ang) * 1.08, 1.05, Math.cos(ang) * 1.08);
+    handle.rotation.y = ang;
+    group.add(handle);
+  }
+
+  return { group, runeMat };
+}
+
+export interface PressurePlateRef {
+  group: THREE.Group;
+  plateMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+/** Recessed floor switch plate for pushable blocks in North Sanctuary */
+export function createPressurePlate(textures: ProceduralTextures): PressurePlateRef {
+  const group = new THREE.Group();
+  const frameMat = makeToonMat(textures, { color: 0x646b68, map: textures.stoneMap });
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: 0x8ea0a8,
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.18, 3.0), frameMat);
+  frame.position.y = 0.09;
+  frame.receiveShadow = true;
+  group.add(frame);
+
+  const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.22, 2.45), plateMat);
+  plateMesh.position.y = 0.2;
+  plateMesh.receiveShadow = true;
+  group.add(plateMesh);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffa638,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const border = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.06, 8, 24), ringMat);
+  border.rotation.x = Math.PI / 2;
+  border.position.y = 0.24;
+  group.add(border);
+
+  return { group, plateMesh, ringMat };
+}
+
 
 

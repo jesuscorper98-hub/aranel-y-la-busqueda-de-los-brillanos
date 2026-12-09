@@ -27,6 +27,7 @@ import {
   shouldShowTouchControls,
 } from './game/rules';
 import type {
+  Act1SectorId,
   Act1Tramo,
   ActionButtonName,
   BrillanoShopItemId,
@@ -53,8 +54,18 @@ const INITIAL_HUD: HudSnapshot = {
   act1EnemiesTarget: 6,
   act1EnemiesDefeated: 0,
   act1Tramo: 1,
-  act1TramoLabel: 'Etapa 1/5 · 0:00 – 0:12',
-  act1Progress: { ...DEFAULT_ACT1_PROGRESS },
+  act1TramoLabel: 'El Claro y Campamento',
+  act1Progress: { ...DEFAULT_ACT1_PROGRESS, southRelicsCollected: [] },
+  act1Sector: 'central',
+  act1SectorLabel: 'Claro Central',
+  runicKeysCount: 0,
+  runicKeysTotal: 2,
+  southRelicsCount: 0,
+  southRelicsTotal: 3,
+  mainQuestSummary: 'Llaves Rúnicas 0/2 · Puente Alzado',
+  sideQuestSummary: 'Reliquias Sur 0/3',
+  activePuzzleTimer: null,
+  minimap: null,
   isCrouching: false,
   isLockedOn: false,
   activeWeapon: 'sword',
@@ -173,13 +184,22 @@ export default function App() {
     engineRef.current = engine;
     engine.setOrientationBlocked(!isLandscapeOrientation(window.innerWidth, window.innerHeight));
 
-    // Support ?autostart=1 (Prologue) and ?autostart=act1 / act1_tramo2..5 (Act I First Hour)
+    // Support ?autostart=1 (Prologue), ?autostart=act1, ?autostart=act1_central|oeste|este|sur|norte, and act1_tramo1..5
     const params = new URLSearchParams(window.location.search);
     const auto = params.get('autostart');
     if (auto === '1') {
       engine.startNewGame(true);
     } else if (auto === 'act1' || auto === 'act1_tramo1') {
-      engine.startAct1Direct(1);
+      engine.startAct1Direct('central');
+    } else if (
+      auto === 'act1_central' ||
+      auto === 'act1_oeste' ||
+      auto === 'act1_este' ||
+      auto === 'act1_sur' ||
+      auto === 'act1_norte'
+    ) {
+      const sector = auto.replace('act1_', '') as Act1SectorId;
+      engine.startAct1Direct(sector);
     } else if (
       auto === 'act1_tramo2' ||
       auto === 'act1_tramo3' ||
@@ -395,6 +415,7 @@ export default function App() {
         deviceKind={deviceKind}
         isCrouching={hud.isCrouching}
         isLockedOn={hud.isLockedOn}
+        hasMinimap={Boolean(hud.minimap)}
         interactPrompt={hud.interactPrompt}
         elixirs={hud.elixirs}
         onJoystickChange={handleTouchJoystick}

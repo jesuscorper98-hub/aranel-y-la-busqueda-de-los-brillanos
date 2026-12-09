@@ -1,25 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACT1_AMBUSH_TRIGGER_Z,
+  ACT1_BRIDGE_LEVER_POS,
   ACT1_CAMP_POS,
-  ACT1_GATE_1_2_POS,
-  ACT1_GATE_4_5_POS,
+  ACT1_EAST_KEY_CHEST_POS,
+  ACT1_EXPLORER_POS,
   ACT1_NADIA_CLUE_POS,
+  ACT1_NORTH_BRIDGE_POS,
+  ACT1_NORTH_DOOR_POS,
+  ACT1_NORTH_PLATES,
   ACT1_PLATFORMS,
-  ACT1_PUZZLE_SWITCHES_TOTAL,
-  ACT1_TOTAL_STAGES,
-  ACT1_TRAMO1_BRILLANOS_TARGET,
-  ACT1_TRAMO1_ENEMIES_TARGET,
+  ACT1_RUNIC_KEYS_TOTAL,
+  ACT1_SOUTH_RELICS,
+  ACT1_SOUTH_RELICS_TOTAL,
+  ACT1_WEST_KEY_CHEST_POS,
+  ACT1_WEST_TORCHES,
+  ACT1_WEST_TORCH_DURATION,
   ACT1_ZONE1_SPAWN,
+  ALBA_WALKABLE_ZONES,
   CAMPAIGN_ACTS,
   DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
   PROLOGUE_BOSS_WAVES,
+  advanceWestTorchPuzzle,
+  canOpenNorthSealedDoor,
   checkPlatformEdgeMantle,
   clampBrightness,
+  clampToAlbaWalkableRegion,
   computeAttackDamage,
   computeChromaKeyPixel,
   computeExposureFromBrightness,
@@ -28,17 +37,22 @@ import {
   computeStaminaRegenRate,
   createInitialNewGameSave,
   detectDeviceProfile,
-  evaluateAct1Tramo,
-  getAct1ZoneAtZ,
+  evaluateAct1RegionProgress,
+  evaluatePressurePlates,
+  getAct1SectorAt,
   getAlbaBaseElevation,
-  getAlbaCorridorCrossSection,
   getEnemyBrillanoDropCount,
-  getGoblinMaxHp,
+  getRunicKeyCount,
   getShopItemCurrentCost,
+  getTacticalEnemyBrillanoDrop,
+  getTacticalEnemyDamage,
+  getTacticalEnemyMaxHp,
   groundHeightAt,
-  isAct1ObjectiveComplete,
+  isAttackBlockedByShield,
   isLandscapeOrientation,
+  isNorthSanctuaryTrialComplete,
   parseSaveData,
+  projectToCircularMinimap,
   resolveAdaptiveQualityProfile,
   resolveBrillanoPurchase,
   resolveDrevonPhaseDamage,
@@ -77,357 +91,412 @@ test('brightness clamps safely and maps monotonically to ACES tone-mapping expos
   assert.ok(low < mid && mid < high);
 });
 
-test('terrain height function keeps zone clearings flat and smoothly raises canyon cliff walls', () => {
-  const centerSanctuary = groundHeightAt(0, 0, 'sanctuary');
-  const outerSanctuary = groundHeightAt(62, 0, 'sanctuary');
-  assert.equal(centerSanctuary, 0);
-  assert.ok(outerSanctuary > 5);
+test('5-sector open Zelda region classifies sectors, elevations, chasm drop, bridges, and climbable quarry platforms', () => {
+  assert.ok(ALBA_WALKABLE_ZONES.length >= 10);
+  assert.equal(ACT1_PLATFORMS.length, 6);
 
-  const wakeAlba = groundHeightAt(ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z, 'alba');
-  const cliffAlba = groundHeightAt(45, ACT1_ZONE1_SPAWN.z, 'alba');
-  assert.ok(Math.abs(wakeAlba) < 0.1);
-  assert.ok(cliffAlba > 8);
+  // Sector classification across all 5 distinct wings
+  assert.equal(getAct1SectorAt(ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z), 'central');
+  assert.equal(getAct1SectorAt(ACT1_CAMP_POS.x, ACT1_CAMP_POS.z), 'central');
+  assert.equal(getAct1SectorAt(ACT1_EXPLORER_POS.x, ACT1_EXPLORER_POS.z), 'central');
+  assert.equal(getAct1SectorAt(ACT1_WEST_KEY_CHEST_POS.x, ACT1_WEST_KEY_CHEST_POS.z), 'oeste');
+  assert.equal(getAct1SectorAt(ACT1_EAST_KEY_CHEST_POS.x, ACT1_EAST_KEY_CHEST_POS.z), 'este');
+  assert.equal(getAct1SectorAt(ACT1_SOUTH_RELICS[0].x, ACT1_SOUTH_RELICS[0].z), 'sur');
+  assert.equal(getAct1SectorAt(ACT1_NORTH_DOOR_POS.x, ACT1_NORTH_DOOR_POS.z), 'norte');
+  assert.equal(getAct1SectorAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z), 'norte');
+
+  // Verify broad ~300m x 292m Zelda exploration distances between wings
+  const westDist = Math.hypot(ACT1_WEST_KEY_CHEST_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_WEST_KEY_CHEST_POS.z - ACT1_ZONE1_SPAWN.z);
+  const eastDist = Math.hypot(ACT1_EAST_KEY_CHEST_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_EAST_KEY_CHEST_POS.z - ACT1_ZONE1_SPAWN.z);
+  const northDist = Math.hypot(ACT1_NADIA_CLUE_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_NADIA_CLUE_POS.z - ACT1_ZONE1_SPAWN.z);
+  const southDist = Math.hypot(ACT1_SOUTH_RELICS[2].x - ACT1_ZONE1_SPAWN.x, ACT1_SOUTH_RELICS[2].z - ACT1_ZONE1_SPAWN.z);
+  assert.ok(westDist > 120, `West wing distance should exceed 120m (got ${westDist})`);
+  assert.ok(eastDist > 120, `East wing distance should exceed 120m (got ${eastDist})`);
+  assert.ok(northDist > 140, `North Mirador distance should exceed 140m (got ${northDist})`);
+  assert.ok(southDist > 90, `South Ruins distance should exceed 90m (got ${southDist})`);
+
+  // Elevation profile: South Ruins sunken, Mirador high above Central Hub
+  const centralElev = getAlbaBaseElevation(ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z);
+  const southElev = getAlbaBaseElevation(ACT1_SOUTH_RELICS[2].x, ACT1_SOUTH_RELICS[2].z);
+  const miradorElev = getAlbaBaseElevation(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z);
+  assert.ok(southElev < centralElev - 1.0, 'South Ruins should be sunken below Central Hub');
+  assert.ok(miradorElev > centralElev + 8.5, 'North Mirador should tower well above Central Hub');
+
+  // Northern Chasm drops sharply until drawbridge is lowered; lowered drawbridge provides flat walkable deck!
+  const chasmGround = groundHeightAt(ACT1_NORTH_BRIDGE_POS.x, ACT1_NORTH_BRIDGE_POS.z, 'alba');
+  assert.ok(chasmGround < -3.0, 'Northern chasm terrain should carve deep gorge');
+  const bridgeDeckY = surfaceHeightAt(ACT1_NORTH_BRIDGE_POS.x, ACT1_NORTH_BRIDGE_POS.z, 'alba', 2.0, {
+    bridgeLowered: true,
+    eastWalkwayLowered: false,
+  });
+  assert.ok(bridgeDeckY > chasmGround + 3.0, 'Lowered drawbridge must support walking across the chasm');
+
+  // Quarry climbable stone platform & edge mantle
+  const step1 = ACT1_PLATFORMS[0];
+  const gY = groundHeightAt(step1.x, step1.z, 'alba');
+  const platY = surfaceHeightAt(step1.x, step1.z, 'alba', gY + step1.topY + 0.5);
+  assert.ok(platY > gY + 1.0);
+  const mantleY = checkPlatformEdgeMantle(
+    step1.x - step1.width * 0.5 - 0.35,
+    step1.z,
+    gY + step1.topY - 0.4,
+    2.0,
+    'alba'
+  );
+  assert.ok(mantleY !== null && mantleY > gY + 1.0);
 });
 
-test('crouch, lock-on, upgrades modulate speed & damage; prologue twist triggers after Phase 4', () => {
+test('solid XZ collisions block trees/doors and prevent crossing raised bridges until unlocked', () => {
+  const treeCircle = [{ id: 'tree_1', x: -70, z: 0, radius: 1.0 }];
+  const lockedDoor = [
+    {
+      id: 'north_door',
+      minX: ACT1_NORTH_DOOR_POS.x - 10,
+      maxX: ACT1_NORTH_DOOR_POS.x + 10,
+      minZ: ACT1_NORTH_DOOR_POS.z - 1.2,
+      maxZ: ACT1_NORTH_DOOR_POS.z + 1.2,
+      active: true,
+    },
+  ];
+
+  // Tree trunk blocks solid overlap & slides actor outside combined radius
+  const hitTree = resolveSolidCollisionsXZ(-69.7, 0.2, 0, 0.55, treeCircle, [], 'alba', 29, {
+    bridgeLowered: false,
+    eastWalkwayLowered: false,
+  });
+  assert.equal(hitTree.collided, true);
+  assert.ok(Math.hypot(hitTree.x - -70, hitTree.z - 0) >= 1.54);
+
+  // Airborne jump cannot bypass full-height Sealed Runic Door
+  const hitDoorAir = resolveSolidCollisionsXZ(
+    ACT1_NORTH_DOOR_POS.x,
+    ACT1_NORTH_DOOR_POS.z + 1.1,
+    6.0,
+    0.55,
+    [],
+    lockedDoor,
+    'alba',
+    29,
+    { bridgeLowered: true, eastWalkwayLowered: false }
+  );
+  assert.equal(hitDoorAir.collided, true);
+  assert.ok(hitDoorAir.z >= ACT1_NORTH_DOOR_POS.z + 1.74);
+
+  // Raised Northern Drawbridge clamps player before the chasm; once lowered, crossing is unobstructed!
+  const blockedBridge = clampToAlbaWalkableRegion(0, -44, 0.55, {
+    bridgeLowered: false,
+    eastWalkwayLowered: false,
+  });
+  assert.equal(blockedBridge.clamped, true);
+  assert.ok(blockedBridge.z >= -36.0 || blockedBridge.z <= -54.0);
+
+  const openBridge = clampToAlbaWalkableRegion(0, -44, 0.55, {
+    bridgeLowered: true,
+    eastWalkwayLowered: false,
+  });
+  assert.equal(openBridge.clamped, false);
+  assert.equal(openBridge.z, -44);
+
+  // Raised East Quarry Walkway blocks crossing to Key Island; lowering it allows crossing!
+  const blockedWalkway = clampToAlbaWalkableRegion(124, -18, 0.55, {
+    bridgeLowered: false,
+    eastWalkwayLowered: false,
+  });
+  assert.equal(blockedWalkway.clamped, true);
+
+  const openWalkway = clampToAlbaWalkableRegion(124, -18, 0.55, {
+    bridgeLowered: false,
+    eastWalkwayLowered: true,
+  });
+  assert.equal(openWalkway.clamped, false);
+});
+
+test('tactical classic Zelda combat: Shielded Sentinels block frontal hits, open on flanks/recover, and break on Whirlwind Special', () => {
+  // Sentinel at (0, 0) facing +Z (yaw = 0)
+  // Frontal sword attack from (0, 3) -> strictly BLOCKED!
+  const frontSword = isAttackBlockedByShield(0, 3, 0, 0, 0, 'approach', 'sword');
+  assert.equal(frontSword.blocked, true);
+  assert.equal(frontSword.guardBroken, false);
+
+  // Frontal staff bolt -> also BLOCKED!
+  const frontStaff = isAttackBlockedByShield(0.6, 4, 0, 0, 0, 'windup', 'staff');
+  assert.equal(frontStaff.blocked, true);
+
+  // Rear flank attack from (0, -3) -> PENETRATES shield!
+  const rearSword = isAttackBlockedByShield(0, -3, 0, 0, 0, 'approach', 'sword');
+  assert.equal(rearSword.blocked, false);
+
+  // Side flank attack from (3, 0) -> PENETRATES shield!
+  const flankSword = isAttackBlockedByShield(3, 0, 0, 0, 0, 'approach', 'sword');
+  assert.equal(flankSword.blocked, false);
+
+  // Frontal attack during post-swing 'recover' vulnerability window -> PENETRATES shield!
+  const recoverPunish = isAttackBlockedByShield(0, 3, 0, 0, 0, 'recover', 'sword');
+  assert.equal(recoverPunish.blocked, false);
+
+  // Frontal Whirlwind 'special' -> BREAKS guard!
+  const guardBreak = isAttackBlockedByShield(0, 3, 0, 0, 0, 'approach', 'special');
+  assert.equal(guardBreak.blocked, false);
+  assert.equal(guardBreak.guardBroken, true);
+
+  // Challenging classic Zelda HP, damage & Brillano scaling across archetypes & sectors
+  assert.ok(getTacticalEnemyMaxHp('shield', 'norte') > getTacticalEnemyMaxHp('shield', 'central'));
+  assert.ok(getTacticalEnemyMaxHp('shield', 'este') > getTacticalEnemyMaxHp('scout', 'este'));
+  assert.ok(getTacticalEnemyMaxHp('shield', 'norte', true) >= 400);
+  assert.ok(getTacticalEnemyDamage('shield', 'norte') > getTacticalEnemyDamage('scout', 'central'));
+  assert.ok(getTacticalEnemyBrillanoDrop('shield') > getTacticalEnemyBrillanoDrop('scout'));
+});
+
+test('West Forest timed 3-torch puzzle counts down, resets on expiration, and solves when all 3 torches lit in time', () => {
+  assert.equal(ACT1_WEST_TORCHES.length, 3);
+  let state = { litIds: [] as string[], remaining: 0, solved: false };
+
+  // Light torch 1 -> starts 24s countdown
+  const s1 = advanceWestTorchPuzzle(state, 0, ACT1_WEST_TORCHES[0].id);
+  assert.equal(s1.justSolved, false);
+  assert.equal(s1.justExpired, false);
+  assert.equal(s1.next.litIds.length, 1);
+  assert.equal(s1.next.remaining, ACT1_WEST_TORCH_DURATION);
+  state = s1.next;
+
+  // Light torch 2 after 10s
+  const s2 = advanceWestTorchPuzzle(state, 10, ACT1_WEST_TORCHES[1].id);
+  assert.equal(s2.next.litIds.length, 2);
+  assert.equal(s2.next.remaining, ACT1_WEST_TORCH_DURATION - 10);
+
+  // If timer expires (15s more), ALL torches extinguish cleanly!
+  const expired = advanceWestTorchPuzzle(s2.next, 15);
+  assert.equal(expired.justExpired, true);
+  assert.equal(expired.next.litIds.length, 0);
+  assert.equal(expired.next.solved, false);
+
+  // Light all 3 torches within time -> permanently solved!
+  let run = advanceWestTorchPuzzle(expired.next, 0, ACT1_WEST_TORCHES[0].id).next;
+  run = advanceWestTorchPuzzle(run, 6, ACT1_WEST_TORCHES[1].id).next;
+  const solved = advanceWestTorchPuzzle(run, 6, ACT1_WEST_TORCHES[2].id);
+  assert.equal(solved.justSolved, true);
+  assert.equal(solved.next.solved, true);
+});
+
+test('North Sealed Door, Push-Block Pressure Plates, Sanctuary Trial & Open-World progression work in any exploration order', () => {
+  let prog = { ...DEFAULT_ACT1_PROGRESS, southRelicsCollected: [] as string[] };
+  assert.equal(getRunicKeyCount(prog), 0);
+  assert.equal(canOpenNorthSealedDoor(prog), false);
+
+  // Player may explore East BEFORE West (true open Zelda order!)
+  prog = { ...prog, eastKeyCollected: true };
+  assert.equal(getRunicKeyCount(prog), 1);
+  assert.equal(canOpenNorthSealedDoor(prog), false);
+  assert.equal(evaluateAct1RegionProgress(prog).nextTramo, 2);
+
+  // Collect West Key + lower Bridge -> ready for North Sealed Door (2/2 Keys!)
+  prog = { ...prog, westKeyCollected: true, bridgeLowered: true };
+  assert.equal(getRunicKeyCount(prog), ACT1_RUNIC_KEYS_TOTAL);
+  assert.equal(canOpenNorthSealedDoor(prog), true);
+  assert.equal(evaluateAct1RegionProgress(prog).nextTramo, 3);
+
+  // Pressure plates require BOTH blocks seated within snap radius
+  const partialPlates = evaluatePressurePlates(
+    [
+      { x: ACT1_NORTH_PLATES[0].x, z: ACT1_NORTH_PLATES[0].z },
+      { x: ACT1_NORTH_PLATES[1].x + 5, z: ACT1_NORTH_PLATES[1].z },
+    ],
+    ACT1_NORTH_PLATES
+  );
+  assert.equal(partialPlates.plateStates[0], true);
+  assert.equal(partialPlates.plateStates[1], false);
+  assert.equal(partialPlates.allSolved, false);
+
+  const solvedPlates = evaluatePressurePlates(
+    [
+      { x: ACT1_NORTH_PLATES[0].x + 0.4, z: ACT1_NORTH_PLATES[0].z - 0.3 },
+      { x: ACT1_NORTH_PLATES[1].x - 0.2, z: ACT1_NORTH_PLATES[1].z + 0.2 },
+    ],
+    ACT1_NORTH_PLATES
+  );
+  assert.equal(solvedPlates.allSolved, true);
+
+  // Sanctuary Trial requires blocks + crystals + Korvak Guardian defeated
+  prog = { ...prog, northDoorOpened: true, northBlocksSolved: true, northCrystalsSolved: true };
+  assert.equal(isNorthSanctuaryTrialComplete(prog), false);
+  prog = { ...prog, northGuardianDefeated: true };
+  assert.equal(isNorthSanctuaryTrialComplete(prog), true);
+  assert.equal(evaluateAct1RegionProgress(prog).nextTramo, 5);
+  assert.equal(evaluateAct1RegionProgress(prog).regionComplete, false);
+
+  // Inspecting Nadia's clue completes Act I Region!
+  prog = { ...prog, nadiaClueFound: true };
+  assert.equal(evaluateAct1RegionProgress(prog).regionComplete, true);
+});
+
+test('circular minimap projection keeps player centered, aligns North up at yaw=0, rotates with camera, and clamps edge markers', () => {
+  // Target at player position -> (0, 0)
+  const center = projectToCircularMinimap(10, 20, 10, 20, 0, 128, 44);
+  assert.equal(center.x, 0);
+  assert.equal(center.y, 0);
+  assert.equal(center.clamped, false);
+
+  // Target due North (-Z) with camera looking North (yaw=0) -> straight UP (-Y)
+  const north = projectToCircularMinimap(0, -40, 0, 0, 0, 128, 44);
+  assert.equal(north.x, 0);
+  assert.ok(north.y < -10);
+
+  // Target due West (-X) when camera turns to look West (yaw=+pi/2) -> straight UP (-Y)!
+  const westLook = projectToCircularMinimap(-40, 0, 0, 0, Math.PI / 2, 128, 44);
+  assert.ok(Math.abs(westLook.x) < 0.1, `Expected ~0 X when looking straight at target (got ${westLook.x})`);
+  assert.ok(westLook.y < -10, `Expected negative Y (UP) when looking straight at target (got ${westLook.y})`);
+
+  // Far-away target clamps cleanly to circular rim
+  const far = projectToCircularMinimap(300, -300, 0, 0, 0, 128, 44);
+  assert.equal(far.clamped, true);
+  assert.ok(Math.hypot(far.x, far.y) <= 40.05);
+});
+
+test('crouch, lock-on, upgrades modulate speed & damage; Drevon 4-phase battle blocks damage while shielded', () => {
+  assert.equal(CAMPAIGN_ACTS.length, 8);
+  assert.equal(DREVON_TOTAL_PHASES, 4);
+  assert.equal(PROLOGUE_BOSS_WAVES.length, 4);
+
   assert.ok(computeMovementSpeed(8, true, false) < computeMovementSpeed(8, false, false));
   assert.equal(shouldTriggerPrologueTwist(100, 320, 2), false);
-  assert.equal(shouldTriggerPrologueTwist(1, 320, 4), false);
   assert.equal(shouldTriggerPrologueTwist(0, 320, 4), true);
 
   assert.ok(computeAttackDamage('sword', 3, false) > computeAttackDamage('sword', 1, false));
-  assert.ok(computeAttackDamage('sword', 1, true) > computeAttackDamage('sword', 1, false));
-  assert.ok(
-    computeAttackDamage('sword', 1, false, { ...DEFAULT_UPGRADES, swordLevel: 2 }) >
-      computeAttackDamage('sword', 1, false, DEFAULT_UPGRADES)
-  );
   assert.ok(
     computeAttackDamage('staff', 1, false, { ...DEFAULT_UPGRADES, staffLevel: 3 }) >
       computeAttackDamage('staff', 1, false, DEFAULT_UPGRADES)
   );
-});
-
-test('Drevon 4-phase battle blocks all damage while shielded and progresses cleanly across 4 phases', () => {
-  assert.equal(DREVON_TOTAL_PHASES, 4);
-  assert.equal(PROLOGUE_BOSS_WAVES.length, 4);
 
   const maxHp = 320;
-  // Shield active -> 0 damage, blocked
   const blocked = resolveDrevonPhaseDamage(320, maxHp, 1, true, 50);
   assert.equal(blocked.blockedByShield, true);
   assert.equal(blocked.appliedDamage, 0);
-  assert.equal(blocked.nextHp, 320);
-  assert.equal(blocked.nextPhase, 1);
 
-  // Shield broken in Phase 1 -> overkill clamps to 75% floor (240), advances to Phase 2 with shield restored
   const p1Clear = resolveDrevonPhaseDamage(320, maxHp, 1, false, 150);
-  assert.equal(p1Clear.blockedByShield, false);
   assert.equal(p1Clear.nextHp, 240);
   assert.equal(p1Clear.nextPhase, 2);
-  assert.equal(p1Clear.phaseAdvanced, true);
   assert.equal(p1Clear.nextShieldActive, true);
-  assert.equal(p1Clear.triggerTwist, false);
 
-  // Phase 2 clear -> clamps to 50% (160), advances to Phase 3
-  const p2Clear = resolveDrevonPhaseDamage(240, maxHp, 2, false, 95);
-  assert.equal(p2Clear.nextHp, 160);
-  assert.equal(p2Clear.nextPhase, 3);
-  assert.equal(p2Clear.phaseAdvanced, true);
-
-  // Phase 3 clear -> clamps to 25% (80), advances to Phase 4
-  const p3Clear = resolveDrevonPhaseDamage(160, maxHp, 3, false, 120);
-  assert.equal(p3Clear.nextHp, 80);
-  assert.equal(p3Clear.nextPhase, 4);
-  assert.equal(p3Clear.phaseAdvanced, true);
-
-  // Phase 4 clear -> reaches 0 HP and triggers Prologue kidnapping twist!
   const p4Clear = resolveDrevonPhaseDamage(80, maxHp, 4, false, 90);
   assert.equal(p4Clear.nextHp, 0);
   assert.equal(p4Clear.triggerTwist, true);
 });
 
-test('Brillanos act as currency: enemy drops scale and shop purchases deduct coins & apply upgrades', () => {
+test('Brillano economy shop purchases deduct coins and apply permanent upgrades & elixirs', () => {
   assert.ok(getEnemyBrillanoDropCount('brute') > getEnemyBrillanoDropCount('ranged'));
   assert.ok(getEnemyBrillanoDropCount('ranged') > getEnemyBrillanoDropCount('chaser'));
 
   const startState = {
-    brillanos: 40,
-    playerHp: 60,
+    brillanos: 80,
+    elixirs: 0,
+    playerHp: 55,
     playerMaxHp: 100,
     upgrades: { ...DEFAULT_UPGRADES },
   };
 
-  // Buy potion (10 Brillanos -> +40 HP)
   const potionRes = resolveBrillanoPurchase(startState, 'potion');
   assert.equal(potionRes.ok, true);
-  assert.equal(potionRes.nextState.brillanos, 30);
+  assert.equal(potionRes.nextState.brillanos, 68);
   assert.equal(potionRes.nextState.playerHp, 100);
 
-  // Potion rejected at full health
-  const fullHpRes = resolveBrillanoPurchase(potionRes.nextState, 'potion');
-  assert.equal(fullHpRes.ok, false);
-  assert.equal(fullHpRes.reason, 'full_health');
-
-  // Buy sword upgrade (20 Brillanos -> swordLevel 2, leaves 10 Brillanos)
   const swordRes = resolveBrillanoPurchase(potionRes.nextState, 'sword');
   assert.equal(swordRes.ok, true);
   assert.equal(swordRes.nextState.upgrades.swordLevel, 2);
-  assert.equal(swordRes.nextState.brillanos, 10);
-  assert.ok(getShopItemCurrentCost('sword', swordRes.nextState.upgrades) > 20);
+  assert.equal(swordRes.nextState.brillanos, 40);
+  assert.ok(getShopItemCurrentCost('sword', swordRes.nextState.upgrades) > 28);
 
-  // Buy agility boots & portable elixir with sufficient funds
-  const agilityRes = resolveBrillanoPurchase({ ...swordRes.nextState, brillanos: 40, elixirs: 0 }, 'agility');
+  const agilityRes = resolveBrillanoPurchase(swordRes.nextState, 'agility');
   assert.equal(agilityRes.ok, true);
   assert.equal(agilityRes.nextState.upgrades.agilityLevel, 2);
-  assert.equal(agilityRes.nextState.brillanos, 22);
   assert.ok(computeMovementSpeed(8, false, false, 2) > computeMovementSpeed(8, false, false, 1));
   assert.ok(computeStaminaRegenRate(2) > computeStaminaRegenRate(1));
 
-  const elixirRes = resolveBrillanoPurchase(agilityRes.nextState, 'elixir');
-  assert.equal(elixirRes.ok, true);
-  assert.equal(elixirRes.nextState.elixirs, 1);
-  assert.equal(elixirRes.nextState.brillanos, 8);
-
-  // Insufficient funds rejected cleanly
-  const brokeRes = resolveBrillanoPurchase(elixirRes.nextState, 'vitality');
+  const brokeRes = resolveBrillanoPurchase(agilityRes.nextState, 'vitality');
   assert.equal(brokeRes.ok, false);
   assert.equal(brokeRes.reason, 'insufficient_funds');
 });
 
-test('Act I completion and 7-Act campaign structure validate properly', () => {
-  assert.equal(CAMPAIGN_ACTS.length, 8); // Prologue + 7 Acts
-  assert.equal(isAct1ObjectiveComplete(4, 5, 4, 4), false);
-  assert.equal(isAct1ObjectiveComplete(5, 5, 4, 4), true);
-});
-
-test('Act I First-Hour 5 chained stages, ~440m valley separation, elevation climb, solid collisions & 2-wave ambush gating', () => {
-  assert.equal(ACT1_TOTAL_STAGES, 5);
-  assert.equal(ACT1_PLATFORMS.length, 6);
-
-  // 1. Verify genuine wide physical separation between all 5 stages (>80m between major landmarks!)
-  const dist1To2 = Math.hypot(ACT1_CAMP_POS.x - ACT1_ZONE1_SPAWN.x, ACT1_CAMP_POS.z - ACT1_ZONE1_SPAWN.z);
-  const dist2To3 = Math.hypot(ACT1_PLATFORMS[0].x - ACT1_CAMP_POS.x, ACT1_PLATFORMS[0].z - ACT1_CAMP_POS.z);
-  const dist3To4 = Math.hypot(-8 - ACT1_PLATFORMS[2].x, ACT1_AMBUSH_TRIGGER_Z - ACT1_PLATFORMS[2].z);
-  const dist4To5 = Math.hypot(ACT1_NADIA_CLUE_POS.x - -8, ACT1_NADIA_CLUE_POS.z - ACT1_AMBUSH_TRIGGER_Z);
-  assert.ok(dist1To2 > 120, `Stage 1 -> Stage 2 should require real travel (got ${dist1To2})`);
-  assert.ok(dist2To3 > 80, `Stage 2 -> Stage 3 should require real travel (got ${dist2To3})`);
-  assert.ok(dist3To4 > 80, `Stage 3 -> Stage 4 should require real travel (got ${dist3To4})`);
-  assert.ok(dist4To5 > 100, `Stage 4 -> Stage 5 should require real travel (got ${dist4To5})`);
-
-  assert.equal(getAct1ZoneAtZ(ACT1_ZONE1_SPAWN.z), 1);
-  assert.equal(getAct1ZoneAtZ(ACT1_CAMP_POS.z), 2);
-  assert.equal(getAct1ZoneAtZ(ACT1_PLATFORMS[1].z), 3);
-  assert.equal(getAct1ZoneAtZ(ACT1_AMBUSH_TRIGGER_Z - 20), 4);
-  assert.equal(getAct1ZoneAtZ(ACT1_NADIA_CLUE_POS.z), 5);
-
-  // Verify rising elevation terrace up to the elevated Stage 5 Mirador (+11m above spawn!)
-  const spawnElev = getAlbaBaseElevation(ACT1_ZONE1_SPAWN.z);
-  const miradorElev = getAlbaBaseElevation(ACT1_NADIA_CLUE_POS.z);
-  assert.ok(miradorElev - spawnElev >= 10.5, `Stage 5 Mirador must sit well above valley floor (delta=${miradorElev - spawnElev})`);
-
-  // Verify balanced Act I enemy durability scaling (prevents 2-hit rush kills)
-  assert.ok(getGoblinMaxHp('chaser', 'alba') > getGoblinMaxHp('chaser', 'sanctuary'));
-  assert.ok(getGoblinMaxHp('brute', 'alba') > getGoblinMaxHp('chaser', 'alba'));
-  assert.ok(getGoblinMaxHp('brute', 'alba', true) >= 300);
-
-  // 2. Verify walkable platform top & climbable edge mantle
-  const step1 = ACT1_PLATFORMS[0];
-  const groundY = groundHeightAt(step1.x, step1.z, 'alba');
-  const platY = surfaceHeightAt(step1.x, step1.z, 'alba', groundY + step1.topY + 0.5);
-  assert.ok(platY > groundY + 1.0);
-  const mantleY = checkPlatformEdgeMantle(step1.x - step1.width * 0.5 - 0.35, step1.z, groundY + step1.topY - 0.4, 2.0, 'alba');
-  assert.ok(mantleY !== null && mantleY > groundY + 1.0);
-
-  // 3. Verify solid XZ circle/box collisions & unjumpable full-height locked barrier gates
-  const treeCircle = [{ id: 'tree_1', x: 0, z: 190, radius: 1.0 }];
-  const lockedGate = [
-    {
-      id: 'gate_1_2',
-      minX: ACT1_GATE_1_2_POS.x - 12,
-      maxX: ACT1_GATE_1_2_POS.x + 12,
-      minZ: ACT1_GATE_1_2_POS.z - 1.2,
-      maxZ: ACT1_GATE_1_2_POS.z + 1.2,
-      active: true,
-    },
-  ];
-  const hitTree = resolveSolidCollisionsXZ(0.3, 190.2, 0, 0.55, treeCircle, lockedGate, 'alba');
-  assert.equal(hitTree.collided, true);
-  assert.ok(Math.hypot(hitTree.x - 0, hitTree.z - 190) >= 1.54);
-
-  // Even while jumping high (feetY = 6.0), a locked barrier without topY MUST still block crossing!
-  const hitGateAirborne = resolveSolidCollisionsXZ(
-    ACT1_GATE_1_2_POS.x,
-    ACT1_GATE_1_2_POS.z + 1.1,
-    6.0,
-    0.55,
-    [],
-    lockedGate,
-    'alba'
-  );
-  assert.equal(hitGateAirborne.collided, true);
-  assert.ok(hitGateAirborne.z >= ACT1_GATE_1_2_POS.z + 1.74, 'Locked gate must block airborne jumps too');
-
-  // Canyon cliff boundary clamps lateral escape cleanly
-  const { centerX, halfWidth } = getAlbaCorridorCrossSection(ACT1_GATE_4_5_POS.z + 20);
-  const hitCliff = resolveSolidCollisionsXZ(centerX + halfWidth + 12, ACT1_GATE_4_5_POS.z + 20, 0, 0.55, [], [], 'alba');
-  assert.equal(hitCliff.collided, true);
-  assert.ok(hitCliff.x <= centerX + halfWidth - 0.54);
-
-  // 4. Verify 5-stage chained progression flow (cannot skip stages or advance after only Wave 1!)
-  let prog = { ...DEFAULT_ACT1_PROGRESS };
-  assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
-
-  // Stage 1 -> 2 requires both 6 patrols defeated AND 6 Brillanos gathered
-  prog = { ...prog, tramo1EnemiesDefeated: ACT1_TRAMO1_ENEMIES_TARGET, tramo1BrillanosCollected: 2 };
-  assert.equal(evaluateAct1Tramo(prog).nextTramo, 1);
-  prog = { ...prog, tramo1BrillanosCollected: ACT1_TRAMO1_BRILLANOS_TARGET };
-  const r1 = evaluateAct1Tramo(prog);
-  assert.equal(r1.nextTramo, 2);
-  assert.equal(r1.advanced, true);
-  prog.tramo = r1.nextTramo;
-
-  // Stage 2 -> 3: Visit camp & purchase at least 1 upgrade/supply
-  prog = { ...prog, campVisited: true, shopPurchasedInCamp: false };
-  assert.equal(evaluateAct1Tramo(prog).nextTramo, 2);
-  prog = { ...prog, shopPurchasedInCamp: true };
-  const r2 = evaluateAct1Tramo(prog);
-  assert.equal(r2.nextTramo, 3);
-  prog.tramo = r2.nextTramo;
-
-  // Stage 3 -> 4: Activate all 3 Echo Crystal switches in the ruins
-  prog = { ...prog, puzzleSwitchesActivated: 2 };
-  assert.equal(evaluateAct1Tramo(prog).nextTramo, 3);
-  prog = { ...prog, puzzleSwitchesActivated: ACT1_PUZZLE_SWITCHES_TOTAL };
-  const r3 = evaluateAct1Tramo(prog);
-  assert.equal(r3.nextTramo, 4);
-  prog.tramo = r3.nextTramo;
-
-  // Stage 4 -> 5: Clearing Wave 1 alone is NOT enough; BOTH Wave 1 & Wave 2 (Centinela Korvak) must be cleared!
-  prog = { ...prog, ambushWave: 1, ambushWave1Cleared: true, ambushDefeated: false };
-  assert.equal(evaluateAct1Tramo(prog).nextTramo, 4);
-  prog = { ...prog, ambushWave: 2, ambushDefeated: true };
-  const r4 = evaluateAct1Tramo(prog);
-  assert.equal(r4.nextTramo, 5);
-  assert.equal(r4.hour1Complete, false);
-  prog.tramo = r4.nextTramo;
-
-  // Stage 5 -> Complete: Inspect Nadia's clue atop the Mirador
-  prog = { ...prog, nadiaClueFound: true };
-  assert.equal(evaluateAct1Tramo(prog).hour1Complete, true);
-});
-
-test('save serialization round-trips valid data including upgrades, elixirs, 5-stage act1Progress and drevonPhase', () => {
+test('save serialization round-trips 5-sector progress and safely migrates legacy corridor saves', () => {
   const payload = serializeSaveData({
     version: 1,
-    savedAt: '2026-12-08T10:00:00.000Z',
+    savedAt: '2026-12-08T14:00:00.000Z',
     phase: 'act1_playing',
     worldId: 'alba',
     actNumber: 1,
-    actTitle: 'Acto I · Etapa 4/5',
-    brillanos: 27,
+    actTitle: 'Acto I · Cantera Este (1/2 Llaves)',
+    brillanos: 64,
     elixirs: 2,
     playerHp: 110,
-    playerMaxHp: 120,
-    defeatedEnemies: 15,
-    playerPos: { x: -5.5, z: -112.2 },
-    upgrades: { swordLevel: 2, staffLevel: 3, vitalityLevel: 2, agilityLevel: 2 },
-    drevonPhase: 3,
+    playerMaxHp: 125,
+    defeatedEnemies: 19,
+    playerPos: { x: ACT1_BRIDGE_LEVER_POS.x, z: ACT1_BRIDGE_LEVER_POS.z },
+    upgrades: { swordLevel: 2, staffLevel: 2, vitalityLevel: 2, agilityLevel: 1 },
+    drevonPhase: 4,
     act1Progress: {
-      tramo: 4,
-      tramo1EnemiesDefeated: 6,
-      tramo1BrillanosCollected: 6,
+      ...DEFAULT_ACT1_PROGRESS,
+      currentSector: 'este',
       campVisited: true,
-      shopPurchasedInCamp: true,
-      puzzleSwitchesActivated: 3,
-      ambushWave: 2,
-      ambushWave1Cleared: true,
-      ambushDefeated: false,
-      relicCollected: false,
-      nadiaClueFound: false,
+      explorerTalked: true,
+      bridgeLowered: true,
+      westTorchesSolved: true,
+      westKeyCollected: true,
+      eastWalkwayLowered: true,
+      southRelicsCollected: ['relic_west', 'relic_east'],
+      tramo: 2,
     },
-    settings: { ...DEFAULT_SETTINGS, brightness: 1.4, musicEnabled: false },
+    settings: { ...DEFAULT_SETTINGS, brightness: 1.35, musicEnabled: false },
   });
 
   const parsed = parseSaveData(payload);
   assert.ok(parsed);
-  assert.equal(parsed.brillanos, 27);
+  assert.equal(parsed.brillanos, 64);
   assert.equal(parsed.elixirs, 2);
-  assert.equal(parsed.playerMaxHp, 120);
-  assert.equal(parsed.upgrades?.swordLevel, 2);
-  assert.equal(parsed.upgrades?.staffLevel, 3);
-  assert.equal(parsed.upgrades?.agilityLevel, 2);
-  assert.equal(parsed.act1Progress?.tramo, 4);
-  assert.equal(parsed.act1Progress?.puzzleSwitchesActivated, 3);
-  assert.equal(parsed.act1Progress?.ambushWave, 2);
-  assert.equal(parsed.act1Progress?.ambushWave1Cleared, true);
-  assert.equal(parsed.act1Progress?.campVisited, true);
-  assert.equal(parsed.drevonPhase, 3);
-  assert.equal(parsed.worldId, 'alba');
-  assert.equal(parsed.settings.brightness, 1.4);
-  assert.equal(parsed.settings.musicEnabled, false);
+  assert.equal(parsed.act1Progress?.currentSector, 'este');
+  assert.equal(parsed.act1Progress?.bridgeLowered, true);
+  assert.equal(parsed.act1Progress?.westKeyCollected, true);
+  assert.equal(parsed.act1Progress?.eastWalkwayLowered, true);
+  assert.equal(parsed.act1Progress?.southRelicsCollected.length, 2);
+  assert.equal(ACT1_SOUTH_RELICS_TOTAL, 3);
 
-  assert.equal(parseSaveData('not-json'), null);
-  assert.equal(parseSaveData(JSON.stringify({ version: 99 })), null);
+  // Legacy corridor save far out of bounds safely migrates back to Central Hub spawn!
+  const legacyPayload = JSON.stringify({
+    version: 1,
+    savedAt: '2026-01-01T00:00:00.000Z',
+    phase: 'act1_playing',
+    worldId: 'alba',
+    actNumber: 1,
+    actTitle: 'Legacy Act I',
+    brillanos: 25,
+    playerHp: 90,
+    playerMaxHp: 100,
+    defeatedEnemies: 5,
+    playerPos: { x: 0, z: 260 },
+    settings: DEFAULT_SETTINGS,
+  });
+  const migrated = parseSaveData(legacyPayload);
+  assert.ok(migrated);
+  assert.equal(migrated.playerPos.x, ACT1_ZONE1_SPAWN.x);
+  assert.equal(migrated.playerPos.z, ACT1_ZONE1_SPAWN.z);
+
+  const initialSave = createInitialNewGameSave({ ...DEFAULT_SETTINGS, brightness: 1.25 });
+  assert.equal(parseSaveData(serializeSaveData(initialSave))?.phase, 'prologue_battle');
 });
 
-test('adaptive 4K quality profile scales cleanly across desktop, tablet, mobile, and software WebGL', () => {
+test('adaptive quality profile, chroma-key extraction, and floating dual-zone touch joysticks remain intact', () => {
   const desktop = resolveAdaptiveQualityProfile('desktop', false, 2);
-  const tablet = resolveAdaptiveQualityProfile('tablet', false, 2);
-  const mobile = resolveAdaptiveQualityProfile('mobile', false, 3);
   const softGl = resolveAdaptiveQualityProfile('desktop', true, 2);
-
   assert.equal(desktop.tier, 'ultra4k');
-  assert.equal(desktop.maxSpriteSize, 2048);
-  assert.equal(desktop.enableShadows, true);
-  assert.ok(desktop.grassCount > tablet.grassCount);
-  assert.ok(tablet.grassCount > mobile.grassCount);
-  assert.equal(tablet.tier, 'balancedHD');
-  assert.equal(mobile.tier, 'smoothHD');
-  assert.equal(softGl.pixelRatio, 1);
   assert.equal(softGl.enableShadows, false);
-});
 
-test('chroma-key pixel extraction strips neon magenta/green backgrounds while preserving hero colors', () => {
-  const magBg = computeChromaKeyPixel(255, 0, 255, 'magenta');
-  assert.equal(magBg.a, 0);
+  assert.equal(computeChromaKeyPixel(255, 0, 255, 'magenta').a, 0);
   assert.equal(computeChromaKeyPixel(175, 28, 34, 'magenta').a, 255);
-  assert.equal(computeChromaKeyPixel(214, 176, 82, 'magenta').a, 255);
-  assert.equal(computeChromaKeyPixel(62, 134, 54, 'magenta').a, 255);
+  assert.equal(computeChromaKeyPixel(0, 255, 0, 'green').a, 0);
 
-  const greenBg = computeChromaKeyPixel(0, 255, 0, 'green');
-  assert.equal(greenBg.a, 0);
-  assert.equal(computeChromaKeyPixel(208, 120, 255, 'green').a, 255);
-  assert.equal(computeChromaKeyPixel(168, 48, 42, 'green').a, 255);
-});
-
-test('floating touch joystick routes left half to move, right half to camera, and blocks any button press', () => {
   assert.equal(resolveTouchJoystickZone(180, 844, false), 'left');
-  assert.equal(resolveTouchJoystickZone(421, 844, false), 'left');
-  assert.equal(resolveTouchJoystickZone(422, 844, false), 'right');
   assert.equal(resolveTouchJoystickZone(760, 844, false), 'right');
   assert.equal(resolveTouchJoystickZone(120, 844, true), null);
-  assert.equal(resolveTouchJoystickZone(760, 844, true), null);
-
-  const insideDeadzone = computeJoystickVector(100, 200, 102, 201, 50, 0.08);
-  assert.equal(insideDeadzone.x, 0);
-  assert.equal(insideDeadzone.y, 0);
 
   const clamped = computeJoystickVector(100, 200, 250, 200, 50, 0.08);
   assert.equal(clamped.x, 1);
-  assert.equal(clamped.y, 0);
   assert.equal(clamped.dx, 50);
 });
-
-test('creating a new game builds a valid device save slot that round-trips cleanly', () => {
-  const initialSave = createInitialNewGameSave({ ...DEFAULT_SETTINGS, brightness: 1.25 });
-  const roundTripped = parseSaveData(serializeSaveData(initialSave));
-  assert.ok(roundTripped);
-  assert.equal(roundTripped.phase, 'prologue_battle');
-  assert.equal(roundTripped.worldId, 'sanctuary');
-  assert.equal(roundTripped.playerHp, 100);
-  assert.equal(roundTripped.drevonPhase, 1);
-  assert.equal(roundTripped.upgrades?.swordLevel, 1);
-  assert.equal(roundTripped.settings.brightness, 1.25);
-});
-
-

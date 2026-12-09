@@ -1,10 +1,12 @@
 import type {
   Act1ProgressData,
+  Act1SectorId,
   Act1Tramo,
   BrillanoShopItem,
   BrillanoShopItemId,
   CampaignActInfo,
   DeviceKind,
+  EnemyArchetype,
   GameSettings,
   PlayerUpgrades,
   SaveData,
@@ -27,18 +29,56 @@ export const ACT1_TRAMO1_ENEMIES_TARGET = 6;
 export const ACT1_TRAMO1_BRILLANOS_TARGET = 6;
 export const ACT1_PUZZLE_SWITCHES_TOTAL = 3;
 
+export const ACT1_RUNIC_KEYS_TOTAL = 2;
+export const ACT1_SOUTH_RELICS_TOTAL = 3;
+export const ACT1_WEST_TORCHES_TOTAL = 3;
+export const ACT1_WEST_TORCH_DURATION = 24.0; // Tight classic Zelda countdown (seconds)
+export const ACT1_SIDE_QUEST_REWARD_BRILLANOS = 120;
+
+export const ACT1_SECTOR_LABELS: Record<Act1SectorId, string> = {
+  central: 'Sector Central · El Claro y Campamento',
+  oeste: 'Sector Oeste · Arboleda Profunda',
+  este: 'Sector Este · Cantera y Plataformas',
+  sur: 'Sector Sur · Ruinas Bajas',
+  norte: 'Sector Norte · Santuario y Mirador',
+};
+
+export const ACT1_SECTOR_SHORT: Record<Act1SectorId, string> = {
+  central: 'Claro Central',
+  oeste: 'Arboleda Oeste',
+  este: 'Cantera Este',
+  sur: 'Ruinas Sur',
+  norte: 'Santuario Norte',
+};
+
 export const DEFAULT_ACT1_PROGRESS: Act1ProgressData = {
+  currentSector: 'central',
+  campVisited: false,
+  shopPurchasedInCamp: false,
+  explorerTalked: false,
+  bridgeLowered: false,
+  westTorchesSolved: false,
+  westKeyCollected: false,
+  eastAmbushWave: 0,
+  eastAmbushWave1Cleared: false,
+  eastAmbushCleared: false,
+  eastWalkwayLowered: false,
+  eastKeyCollected: false,
+  southRelicsCollected: [],
+  southQuestCompleted: false,
+  northDoorOpened: false,
+  northBlocksSolved: false,
+  northCrystalsSolved: false,
+  northGuardianDefeated: false,
+  nadiaClueFound: false,
   tramo: 1,
   tramo1EnemiesDefeated: 0,
   tramo1BrillanosCollected: 0,
-  campVisited: false,
-  shopPurchasedInCamp: false,
   puzzleSwitchesActivated: 0,
   ambushWave: 0,
   ambushWave1Cleared: false,
   ambushDefeated: false,
   relicCollected: false,
-  nadiaClueFound: false,
 };
 
 export interface Act1TramoMeta {
@@ -51,35 +91,89 @@ export interface Act1TramoMeta {
 export const ACT1_TRAMO_META: Record<Act1Tramo, Act1TramoMeta> = {
   1: {
     tramo: 1,
-    timeBracket: '0:00 – 0:12',
-    shortTitle: 'Despertar y Reconocimiento',
-    objectiveTitle: 'Etapa 1/5 · Despertar y Reconocimiento',
+    timeBracket: 'Campamento',
+    shortTitle: 'El Claro y Campamento',
+    objectiveTitle: 'Acto I · Región del Claro del Alba',
   },
   2: {
     tramo: 2,
-    timeBracket: '0:12 – 0:24',
-    shortTitle: 'Campamento y Mejora',
-    objectiveTitle: 'Etapa 2/5 · Campamento y Mejora',
+    timeBracket: 'Exploración',
+    shortTitle: 'Búsqueda de Llaves Rúnicas',
+    objectiveTitle: 'Acto I · En busca de las 2 Llaves Rúnicas',
   },
   3: {
     tramo: 3,
-    timeBracket: '0:24 – 0:38',
-    shortTitle: 'Ruinas y Puzle de 3 Cristales',
-    objectiveTitle: 'Etapa 3/5 · Ruinas y Puzle de 3 Cristales',
+    timeBracket: 'Puente Norte',
+    shortTitle: 'Mecanismo del Puente y Llaves',
+    objectiveTitle: 'Acto I · Rumbo a la Puerta Sellada',
   },
   4: {
     tramo: 4,
-    timeBracket: '0:38 – 0:52',
-    shortTitle: 'Cañón · Emboscada (2 Oleadas)',
-    objectiveTitle: 'Etapa 4/5 · Cañón y Emboscada (2 Oleadas)',
+    timeBracket: 'Santuario',
+    shortTitle: 'Santuario de Prueba',
+    objectiveTitle: 'Acto I · Santuario de Prueba',
   },
   5: {
     tramo: 5,
-    timeBracket: '0:52 – 1:00',
-    shortTitle: 'Mirador del Rastro de Nadia',
-    objectiveTitle: 'Etapa 5/5 · Mirador del Rastro de Nadia',
+    timeBracket: 'Mirador',
+    shortTitle: 'Mirador de Nadia',
+    objectiveTitle: 'Acto I · Mirador de Nadia',
   },
 };
+
+// ==================== OPEN 5-SECTOR HUB-AND-SPOKE COORDINATES (~300m x 292m) ====================
+
+export const ACT1_ZONE1_SPAWN = { x: 0.0, z: 18.0 };
+export const ACT1_CAMP_POS = { x: -16.0, z: 2.0 }; // Bram el Mercader
+export const ACT1_EXPLORER_POS = { x: 14.0, z: 6.0 }; // Explorador Herido (Misión Principal + Secundaria)
+export const ACT1_BRIDGE_LEVER_POS = { x: -7.5, z: -31.5 }; // Mecanismo del puente levadizo norte
+export const ACT1_NORTH_BRIDGE_POS = { x: 0.0, z: -45.5 }; // Puente norte sobre el abismo
+
+// Sector Oeste (Arboleda Profunda — Llave Rúnica 1)
+export const ACT1_WEST_TORCHES: Array<{ id: string; x: number; z: number }> = [
+  { id: 'torch_ne', x: -74.0, z: -22.0 },
+  { id: 'torch_s', x: -98.0, z: 22.0 },
+  { id: 'torch_w', x: -120.0, z: -2.0 },
+];
+export const ACT1_WEST_SEAL_POS = { x: -129.0, z: -22.0 };
+export const ACT1_WEST_KEY_CHEST_POS = { x: -140.0, z: -22.0 };
+
+// Sector Este (Cantera y Plataformas — Llave Rúnica 2)
+export const ACT1_EAST_AMBUSH_TRIGGER_X = 82.0;
+export const ACT1_EAST_WALKWAY_SWITCH_POS = { x: 112.0, z: -18.0 };
+export const ACT1_EAST_WALKWAY_POS = { x: 125.0, z: -18.0 };
+export const ACT1_EAST_KEY_CHEST_POS = { x: 142.0, z: -18.0 };
+
+// Sector Sur (Ruinas Bajas — Misión Secundaria 3 Reliquias Perdidas)
+export const ACT1_SOUTH_RELICS: Array<{ id: string; name: string; x: number; z: number }> = [
+  { id: 'relic_west', name: 'Reliquia del Musgo', x: -34.0, z: 82.0 },
+  { id: 'relic_east', name: 'Reliquia del Sol Caído', x: 34.0, z: 88.0 },
+  { id: 'relic_south', name: 'Reliquia del Altar Hundido', x: 0.0, z: 118.0 },
+];
+
+// Sector Norte (Puerta Sellada, Santuario de Prueba & Mirador de Nadia)
+export const ACT1_NORTH_DOOR_POS = { x: 0.0, z: -72.0 };
+export const ACT1_NORTH_BLOCKS_INITIAL: Array<{ id: string; x: number; z: number }> = [
+  { id: 'block_w', x: -9.5, z: -86.0 },
+  { id: 'block_e', x: 9.5, z: -86.0 },
+];
+export const ACT1_NORTH_PLATES: Array<{ id: string; x: number; z: number }> = [
+  { id: 'plate_w', x: -9.5, z: -98.0 },
+  { id: 'plate_e', x: 9.5, z: -98.0 },
+];
+export const ACT1_NORTH_CRYSTALS: Array<{ id: string; x: number; z: number }> = [
+  { id: 'north_crystal_w', x: -22.0, z: -112.0 },
+  { id: 'north_crystal_e', x: 22.0, z: -112.0 },
+];
+export const ACT1_NORTH_INNER_GATE_POS = { x: 0.0, z: -124.0 };
+export const ACT1_RELIC_POS = { x: 0.0, z: -140.0 };
+export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -150.0 };
+export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -160.0 };
+
+export const ALBA_MIN_X = -152.0;
+export const ALBA_MAX_X = 154.0;
+export const ALBA_MIN_Z = -166.0;
+export const ALBA_MAX_Z = 132.0;
 
 export interface Act1PlatformSpec {
   id: string;
@@ -91,29 +185,64 @@ export interface Act1PlatformSpec {
   climbable?: boolean;
 }
 
-/** Walkable & climbable solid stone platforms spread widely across Etapa 3 (Ruinas del Eco) */
+/** Elevated climbable stone platforms in Sector Este (Cantera y Plataformas) + Sanctuary overlook */
 export const ACT1_PLATFORMS: Act1PlatformSpec[] = [
-  { id: 'step_1', x: 18.0, z: -2.0, width: 4.8, depth: 4.8, topY: 1.25, climbable: true },
-  { id: 'step_2', x: 24.5, z: -13.0, width: 4.8, depth: 4.8, topY: 2.35, climbable: true },
-  { id: 'step_3', x: 23.0, z: -26.5, width: 5.4, depth: 5.4, topY: 3.45, climbable: true },
-  { id: 'west_step', x: -3.5, z: -31.5, width: 4.6, depth: 4.6, topY: 1.3, climbable: true },
-  { id: 'west_ledge', x: -9.5, z: -44.5, width: 5.4, depth: 5.4, topY: 2.4, climbable: true },
-  { id: 'ruin_plinth', x: 10.0, z: -58.0, width: 5.6, depth: 5.2, topY: 1.45, climbable: true },
+  { id: 'quarry_step_1', x: 64.0, z: 14.0, width: 5.4, depth: 5.4, topY: 1.35, climbable: true },
+  { id: 'quarry_step_2', x: 74.0, z: 24.0, width: 5.6, depth: 5.6, topY: 2.5, climbable: true },
+  { id: 'quarry_step_3', x: 86.0, z: 26.0, width: 6.2, depth: 5.8, topY: 3.6, climbable: true },
+  { id: 'quarry_north_1', x: 76.0, z: -20.0, width: 5.2, depth: 5.2, topY: 1.4, climbable: true },
+  { id: 'quarry_north_2', x: 90.0, z: -24.0, width: 5.8, depth: 5.8, topY: 2.55, climbable: true },
+  { id: 'quarry_high_switch', x: 108.0, z: -18.0, width: 7.4, depth: 7.4, topY: 1.3, climbable: true },
 ];
 
-export const ACT1_ZONE1_SPAWN = { x: 0.0, z: 202.0 };
-export const ACT1_GATE_1_2_POS = { x: -14.0, z: 114.0 };
-export const ACT1_CAMP_POS = { x: -24.0, z: 72.0 };
-export const ACT1_GATE_2_3_POS = { x: -6.0, z: 32.0 };
-export const ACT1_GATE_3_4_POS = { x: 2.0, z: -84.0 };
-export const ACT1_AMBUSH_TRIGGER_Z = -104.0;
-export const ACT1_GATE_4_5_POS = { x: -2.0, z: -172.0 };
-export const ACT1_RELIC_POS = { x: 0.0, z: -202.0 };
-export const ACT1_NADIA_CLUE_POS = { x: 0.0, z: -214.0 };
-export const ACT1_NORTH_GATE_POS = { x: 0.0, z: -224.0 };
+export interface WalkableZoneRect {
+  id: string;
+  sector: Act1SectorId;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  requiresBridge?: boolean;
+  requiresEastWalkway?: boolean;
+}
 
-export const ALBA_MIN_Z = -226.0;
-export const ALBA_MAX_Z = 212.0;
+/** Interconnected 2D walkable footprints of the 5-Sector Zelda Region (overlapping seams = zero snagging!) */
+export const ALBA_WALKABLE_ZONES: WalkableZoneRect[] = [
+  // Sector Central (El Claro y el Campamento)
+  { id: 'central_hub', sector: 'central', minX: -36, maxX: 36, minZ: -36, maxZ: 36 },
+  // West Path & Sector Oeste (Arboleda Profunda)
+  { id: 'west_pass', sector: 'oeste', minX: -58, maxX: -32, minZ: -11, maxZ: 11 },
+  { id: 'west_grove', sector: 'oeste', minX: -148, maxX: -52, minZ: -44, maxZ: 44 },
+  // East Path & Sector Este (Cantera y Plataformas)
+  { id: 'east_pass', sector: 'este', minX: 32, maxX: 58, minZ: -11, maxZ: 11 },
+  { id: 'east_quarry', sector: 'este', minX: 52, maxX: 118, minZ: -42, maxZ: 42 },
+  {
+    id: 'east_walkway',
+    sector: 'este',
+    minX: 115,
+    maxX: 135,
+    minZ: -22.5,
+    maxZ: -13.5,
+    requiresEastWalkway: true,
+  },
+  { id: 'east_key_island', sector: 'este', minX: 132, maxX: 150, minZ: -30, maxZ: -6 },
+  // South Path & Sector Sur (Ruinas Bajas · 3 Reliquias)
+  { id: 'south_pass', sector: 'sur', minX: -12, maxX: 12, minZ: 32, maxZ: 58 },
+  { id: 'south_ruins', sector: 'sur', minX: -50, maxX: 50, minZ: 52, maxZ: 128 },
+  // Northern Drawbridge (over Chasm) & Sector Norte (Puerta Sellada, Santuario de Prueba, Mirador)
+  {
+    id: 'north_bridge',
+    sector: 'norte',
+    minX: -5.5,
+    maxX: 5.5,
+    minZ: -58,
+    maxZ: -33,
+    requiresBridge: true,
+  },
+  { id: 'north_gate_court', sector: 'norte', minX: -24, maxX: 24, minZ: -75, maxZ: -54 },
+  { id: 'north_sanctuary', sector: 'norte', minX: -28, maxX: 28, minZ: -126, maxZ: -71 },
+  { id: 'north_mirador', sector: 'norte', minX: -22, maxX: 22, minZ: -164, maxZ: -122 },
+];
 
 export interface CircleCollider {
   id: string;
@@ -133,17 +262,21 @@ export interface BoxCollider {
   active?: boolean;
 }
 
+export interface AlbaWorldConstraintState {
+  bridgeLowered: boolean;
+  eastWalkwayLowered: boolean;
+}
+
 export const DREVON_TOTAL_PHASES = 4;
 
 export interface DrevonWaveSpec {
   phase: number;
   title: string;
   enemies: Array<'chaser' | 'ranged' | 'brute'>;
-  hpFloorRatio: number; // lowest HP fraction Drevon can reach in this phase before advancing
-  shieldBreakReward: number; // bonus Brillano coins dropped when breaking this phase's shield
+  hpFloorRatio: number;
+  shieldBreakReward: number;
 }
 
-/** 4-Phase Prologue Boss Escalation: player must clear each wave to shatter Drevon's Arcane Shield! */
 export const PROLOGUE_BOSS_WAVES: DrevonWaveSpec[] = [
   {
     phase: 1,
@@ -180,21 +313,21 @@ export const BRILLANO_SHOP_CATALOG: BrillanoShopItem[] = [
     id: 'potion',
     name: 'Poción del Alba',
     description: 'Restaura +45 PS de salud al instante.',
-    cost: 10,
+    cost: 12,
     category: 'consumable',
   },
   {
     id: 'elixir',
     name: 'Elixir de Bolsillo',
-    description: 'Consumible portátil (+50 PS) usable en combate con Q o el HUD (máx. 5).',
-    cost: 14,
+    description: 'Consumible portátil (+55 PS) usable en combate con Q o el HUD (máx. 5).',
+    cost: 18,
     category: 'consumable',
   },
   {
     id: 'sword',
     name: 'Forja de Filo Solar',
     description: 'Aumenta permanentemente el daño de espada (+35% por nivel).',
-    cost: 20,
+    cost: 28,
     maxLevel: 3,
     category: 'upgrade',
   },
@@ -202,15 +335,15 @@ export const BRILLANO_SHOP_CATALOG: BrillanoShopItem[] = [
     id: 'staff',
     name: 'Prisma del Báculo',
     description: 'Aumenta permanentemente el poder mágico del báculo (+35% por nivel).',
-    cost: 20,
+    cost: 28,
     maxLevel: 3,
     category: 'upgrade',
   },
   {
     id: 'vitality',
     name: 'Amuleto de Vitalidad',
-    description: 'Añade +20 PS máximos permanentes y restaura tu salud.',
-    cost: 26,
+    description: 'Añade +25 PS máximos permanentes y restaura tu salud al máximo.',
+    cost: 34,
     maxLevel: 3,
     category: 'upgrade',
   },
@@ -218,7 +351,7 @@ export const BRILLANO_SHOP_CATALOG: BrillanoShopItem[] = [
     id: 'agility',
     name: 'Botas del Viento',
     description: 'Aumenta +16% la velocidad de carrera y la recuperación de aguante.',
-    cost: 18,
+    cost: 24,
     maxLevel: 3,
     category: 'upgrade',
   },
@@ -243,9 +376,10 @@ export const CAMPAIGN_ACTS: CampaignActInfo[] = [
   {
     id: 1,
     code: 'Acto I',
-    title: 'El Despertar del Claro del Alba',
+    title: 'El Claro del Alba · Región Abierta',
     estimatedHours: '8 h',
-    summary: 'Tras el rapto de Nadia, Aranel despierta en el Valle de los Ecos y usa sus Brillanos para fortalecerse.',
+    summary:
+      'Explora los 5 sectores del valle, consigue las 2 Llaves Rúnicas, baja el puente, supera el Santuario de Prueba y halla el rastro de Nadia.',
     playable: true,
   },
   {
@@ -312,15 +446,9 @@ export function detectDeviceProfile(
   const minDim = Math.min(width, height);
   const maxDim = Math.max(width, height);
 
-  if (!hasTouch) {
-    return 'desktop';
-  }
-  if (minDim <= 520 && maxDim <= 960) {
-    return 'mobile';
-  }
-  if (minDim <= 1024 && maxDim <= 1400) {
-    return 'tablet';
-  }
+  if (!hasTouch) return 'desktop';
+  if (minDim <= 520 && maxDim <= 960) return 'mobile';
+  if (minDim <= 1024 && maxDim <= 1400) return 'tablet';
   return 'desktop';
 }
 
@@ -328,9 +456,7 @@ export function shouldShowTouchControls(
   deviceKind: DeviceKind,
   forceTouchControls: boolean | null
 ): boolean {
-  if (forceTouchControls !== null) {
-    return forceTouchControls;
-  }
+  if (forceTouchControls !== null) return forceTouchControls;
   return deviceKind === 'mobile' || deviceKind === 'tablet';
 }
 
@@ -341,87 +467,64 @@ export function clampBrightness(value: number): number {
 
 export function computeExposureFromBrightness(brightness: number): number {
   const b = clampBrightness(brightness);
-  // Maps 0.6..1.8 cleanly to ACES Filmic exposure 0.68..1.72
   return Number((0.68 + ((b - 0.6) / 1.2) * 1.04).toFixed(3));
 }
 
-/**
- * Piecewise-smooth 5-stage winding canyon cross-section for Act I (El Claro del Alba):
- * Spans ~440 meters (z: +212 -> -226) with sinuous S-curves, side exploration coves,
- * and narrow rocky passes sealed by 4 runic barrier gates.
- */
-export function getAlbaCorridorCrossSection(z: number): { centerX: number; halfWidth: number } {
-  const controlPoints: Array<[number, number, number]> = [
-    // [z, centerX, halfWidth]
-    [220, 0, 20],
-    [202, 0, 24], // Etapa 1: Claro del Despertar (spawn)
-    [172, -10, 28], // Western boulder glen detour
-    [146, 6, 28], // Eastern woodland cove detour
-    [126, -8, 22], // Camp approach clearing
-    [114, -14, 7.2], // Paso 1 -> 2 (Gate 1-2)
-    [98, -18, 24], // Etapa 2: Campamento del Mercader
-    [72, -18, 26], // Bram's highland camp glade
-    [48, -14, 22],
-    [32, -6, 7.2], // Paso 2 -> 3 (Gate 2-3)
-    [16, 10, 26], // Etapa 3: Ruinas del Eco (entrance)
-    [-20, 12, 30], // Wide ruined courtyard + eastern platforms
-    [-46, 6, 28], // Western ledge wing & plinth
-    [-70, 4, 22],
-    [-84, 2, 7.2], // Paso 3 -> 4 (Gate 3-4)
-    [-102, -4, 24], // Etapa 4: Cañón de la Emboscada (2 Oleadas)
-    [-132, -8, 28], // Broad canyon battle arena
-    [-158, -6, 22],
-    [-172, -2, 7.2], // Paso 4 -> 5 (Gate 4-5)
-    [-190, 0, 20], // Etapa 5: Ascenso al Mirador del Alba
-    [-214, 0, 24], // Elevated Mirador del Rastro de Nadia
-    [-232, 0, 18],
-  ];
-
-  if (z >= controlPoints[0][0]) {
-    return { centerX: controlPoints[0][1], halfWidth: controlPoints[0][2] };
-  }
-  const last = controlPoints[controlPoints.length - 1];
-  if (z <= last[0]) {
-    return { centerX: last[1], halfWidth: last[2] };
-  }
-
-  for (let i = 0; i < controlPoints.length - 1; i++) {
-    const [zA, cxA, hwA] = controlPoints[i];
-    const [zB, cxB, hwB] = controlPoints[i + 1];
-    if (z <= zA && z >= zB) {
-      const t = smoothstep(zA, zB, z);
-      return {
-        centerX: cxA + (cxB - cxA) * t,
-        halfWidth: hwA + (hwB - hwA) * t,
-      };
-    }
-  }
-  return { centerX: 0, halfWidth: 22 };
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
-/** Identifies which physical Act I stage (1..5) a Z coordinate belongs to */
-export function getAct1ZoneAtZ(z: number): Act1Tramo {
-  if (z > ACT1_GATE_1_2_POS.z) return 1;
-  if (z > ACT1_GATE_2_3_POS.z) return 2;
-  if (z > ACT1_GATE_3_4_POS.z) return 3;
-  if (z > ACT1_GATE_4_5_POS.z) return 4;
-  return 5;
+/** Identifies which of the 5 Zelda sectors an (x, z) world coordinate belongs to */
+export function getAct1SectorAt(x: number, z: number): Act1SectorId {
+  if (z <= -37.0) return 'norte';
+  if (z >= 37.0) return 'sur';
+  if (x <= -37.0) return 'oeste';
+  if (x >= 37.0) return 'este';
+  return 'central';
 }
 
-/** Smooth valley base elevation rising across the 5 stages up to the elevated Stage 5 Mirador (+11m) */
-export function getAlbaBaseElevation(z: number): number {
-  const stepCamp = smoothstep(120, 96, z) * 2.2;
-  const stepRuins = smoothstep(38, 12, z) * 1.8;
-  const stepCanyon = smoothstep(-78, -104, z) * 1.8;
-  const stepMirador = smoothstep(-168, -206, z) * 5.6;
-  return stepCamp + stepRuins + stepCanyon + stepMirador;
+/** Signed distance outside a rectangle (0 if inside, >0 outside) */
+function rectOutsideDistance(x: number, z: number, r: WalkableZoneRect, inset = 0): number {
+  const minX = r.minX + inset;
+  const maxX = r.maxX - inset;
+  const minZ = r.minZ + inset;
+  const maxZ = r.maxZ - inset;
+  const dx = x < minX ? minX - x : x > maxX ? x - maxX : 0;
+  const dz = z < minZ ? minZ - z : z > maxZ ? z - maxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
+/** Distance outside the union of all walkable 5-sector footprints (used for terrain cliff carving) */
+export function getAlbaCliffDistance(x: number, z: number): number {
+  let minD = Infinity;
+  for (let i = 0; i < ALBA_WALKABLE_ZONES.length; i++) {
+    const r = ALBA_WALKABLE_ZONES[i];
+    // Chasms stay carved deep underneath the drawbridges!
+    if (r.requiresBridge || r.requiresEastWalkway) continue;
+    const d = rectOutsideDistance(x, z, r, 0);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+/** Smooth biome-specific base elevation across the 5 sectors */
+export function getAlbaBaseElevation(x: number, z: number): number {
+  // East Quarry rises gently toward its upper rocky mesa (+2.4m) and key island (+2.6m)
+  const eastRise = smoothstep(38, 108, x) * 2.4;
+  // West Deep Grove dips softly into a mossy woodland hollow (-0.5m)
+  const westDip = smoothstep(-42, -96, x) * -0.5;
+  // South Sunken Ruins descend down stone steps (-1.8m)
+  const southDip = smoothstep(36, 62, z) * -1.8;
+  // North Sanctuary rises (+2.2m), then ascends grandly to Nadia's Mirador (+10.5m!)
+  const northSanctuaryRise = smoothstep(-48, -66, z) * 2.2;
+  const miradorAscent = smoothstep(-122, -148, z) * 8.3;
+  return eastRise + westDip + southDip + northSanctuaryRise + miradorAscent;
 }
 
 export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
-  const distSq = x * x + z * z;
-  const dist = Math.sqrt(distSq);
-
   if (worldId === 'sanctuary') {
+    const dist = Math.hypot(x, z);
     const clearingBlend = smoothstep(16, 36, dist);
     const undulation =
       Math.sin(x * 0.085) * Math.cos(z * 0.085) * 2.4 +
@@ -430,58 +533,88 @@ export function groundHeightAt(x: number, z: number, worldId: WorldId): number {
     return clearingBlend * (undulation + 0.6) + outerRim;
   }
 
-  // Act I: ~440m 5-stage ascending winding valley framed by steep rocky canyon walls
-  const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
-  const lateralExcess = Math.max(0, Math.abs(x - centerX) - halfWidth);
-  const southExcess = Math.max(0, z - (ALBA_MAX_Z + 2));
-  const northExcess = Math.max(0, ALBA_MIN_Z - 2 - z);
-  const cliffFactor = Math.max(lateralExcess, southExcess, northExcess);
-  const canyonCliff = smoothstep(0, 15, cliffFactor) * 16.5;
+  // Deep dramatic chasms beneath the Northern Drawbridge and Eastern Quarry Walkway
+  const inNorthChasm = z < -36 && z > -54 && Math.abs(x) < 28;
+  const inEastChasm = x > 118 && x < 132 && z > -34 && z < -2;
 
-  // Flatten key landmark clearings so spawn, camp, ruin platforms, canyon arena & Mirador sit flush
-  const dWake = Math.hypot(x - ACT1_ZONE1_SPAWN.x, z - ACT1_ZONE1_SPAWN.z);
-  const dCamp = Math.hypot(x - ACT1_CAMP_POS.x, z - ACT1_CAMP_POS.z);
-  const dRuins = Math.hypot(x - 10, z + 26);
-  const dCanyon = Math.hypot(x + 8, z + 132);
+  const baseElevation = getAlbaBaseElevation(x, z);
+
+  if (inNorthChasm) {
+    const depthFactor = Math.sin(((z + 54) / 18) * Math.PI);
+    const sideWalls = smoothstep(14, 28, Math.abs(x)) * 14.0;
+    return baseElevation - depthFactor * 7.8 + sideWalls;
+  }
+  if (inEastChasm) {
+    const depthFactor = Math.sin(((x - 118) / 14) * Math.PI);
+    const sideWalls = smoothstep(11, 22, Math.abs(z + 18)) * 12.0;
+    return baseElevation - depthFactor * 6.5 + sideWalls;
+  }
+
+  const cliffDist = getAlbaCliffDistance(x, z);
+  const canyonCliff = smoothstep(0, 15, cliffDist) * 16.0;
+
+  // Flatten key landmarks so camp, NPCs, bridges, puzzles, sanctuary & Mirador sit crisp & flush
+  const dCentral = Math.hypot(x, z);
+  const dWestChest = Math.hypot(x - ACT1_WEST_KEY_CHEST_POS.x, z - ACT1_WEST_KEY_CHEST_POS.z);
+  const dEastPlateau = Math.hypot(x - 96, z);
+  const dSanctuary = Math.hypot(x, z + 98);
   const dMirador = Math.hypot(x - ACT1_NADIA_CLUE_POS.x, z - ACT1_NADIA_CLUE_POS.z);
-  const flatFactor =
-    smoothstep(8, 16, dWake) *
-    smoothstep(8, 16, dCamp) *
-    smoothstep(14, 26, dRuins) *
-    smoothstep(14, 24, dCanyon) *
-    smoothstep(10, 18, dMirador);
 
-  const baseElevation = getAlbaBaseElevation(z);
+  const flatFactor =
+    smoothstep(18, 30, dCentral) *
+    smoothstep(8, 16, dWestChest) *
+    smoothstep(14, 24, dEastPlateau) *
+    smoothstep(24, 34, dSanctuary) *
+    smoothstep(12, 20, dMirador);
+
   const gentleUndulation =
-    (Math.sin(x * 0.055 + 0.6) * Math.cos(z * 0.042 - 0.3) * 1.05 +
-      Math.cos((x - z) * 0.032) * 0.52) *
+    (Math.sin(x * 0.048 + 0.5) * Math.cos(z * 0.046 - 0.3) * 0.85 +
+      Math.cos((x - z) * 0.031) * 0.45) *
     flatFactor;
-  return baseElevation + Math.max(-0.25, gentleUndulation * 0.6) + canyonCliff;
+
+  return baseElevation + gentleUndulation * 0.55 + canyonCliff;
 }
 
-/** Resolves effective walkable surface height including elevated Act I stone platforms */
-export function surfaceHeightAt(x: number, z: number, worldId: WorldId, currentFeetY = 999): number {
+/** Resolves effective walkable surface height including elevated platforms and lowered solid bridges */
+export function surfaceHeightAt(
+  x: number,
+  z: number,
+  worldId: WorldId,
+  currentFeetY = 999,
+  constraints: AlbaWorldConstraintState = { bridgeLowered: false, eastWalkwayLowered: false }
+): number {
   let h = groundHeightAt(x, z, worldId);
-  if (worldId === 'alba') {
-    for (const p of ACT1_PLATFORMS) {
-      const halfW = p.width * 0.5 + 0.16;
-      const halfD = p.depth * 0.5 + 0.16;
-      if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
-        const platSurfaceY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
-        // Land cleanly on platform top only if feet are above or stepping onto its top rim
-        if (currentFeetY >= platSurfaceY - 0.55 && platSurfaceY > h) {
-          h = platSurfaceY;
-        }
+  if (worldId !== 'alba') return h;
+
+  // Solid Northern Drawbridge deck height (interpolates smoothly from Central 0m -> North +1.8m)
+  if (constraints.bridgeLowered && x >= -5.6 && x <= 5.6 && z >= -56.5 && z <= -35.0) {
+    const t = Math.max(0, Math.min(1, (-35.5 - z) / 20.0));
+    const bridgeY = 0.25 + t * 1.65;
+    if (bridgeY > h) h = bridgeY;
+  }
+
+  // Solid Eastern Quarry Drawbridge Walkway deck height
+  if (constraints.eastWalkwayLowered && x >= 116.5 && x <= 133.5 && z >= -22.2 && z <= -13.8) {
+    const deckY = 2.65;
+    if (deckY > h) h = deckY;
+  }
+
+  // Elevated climbable quarry platforms
+  for (let i = 0; i < ACT1_PLATFORMS.length; i++) {
+    const p = ACT1_PLATFORMS[i];
+    const halfW = p.width * 0.5 + 0.16;
+    const halfD = p.depth * 0.5 + 0.16;
+    if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
+      const platSurfaceY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
+      if (currentFeetY >= platSurfaceY - 0.55 && platSurfaceY > h) {
+        h = platSurfaceY;
       }
     }
   }
   return h;
 }
 
-/**
- * Checks if an airborne hero is right beside a climbable stone platform edge and eligible to mantle up
- * (never triggers on solid tree trunks or boulders).
- */
+/** Checks if an airborne hero is right beside a climbable stone platform edge and eligible to mantle up */
 export function checkPlatformEdgeMantle(
   x: number,
   z: number,
@@ -491,13 +624,13 @@ export function checkPlatformEdgeMantle(
   actorRadius = 0.52
 ): number | null {
   if (worldId !== 'alba' || velY < -8.0) return null;
-  for (const p of ACT1_PLATFORMS) {
+  for (let i = 0; i < ACT1_PLATFORMS.length; i++) {
+    const p = ACT1_PLATFORMS[i];
     if (!p.climbable) continue;
     const platTopY = groundHeightAt(p.x, p.z, 'alba') + p.topY;
-    // Eligible when airborne feet are near the upper rim of the climbable stone ledge
-    if (feetY >= platTopY - 0.92 && feetY <= platTopY + 0.12) {
-      const halfW = p.width * 0.5 + actorRadius + 0.22;
-      const halfD = p.depth * 0.5 + actorRadius + 0.22;
+    if (feetY >= platTopY - 0.95 && feetY <= platTopY + 0.14) {
+      const halfW = p.width * 0.5 + actorRadius + 0.24;
+      const halfD = p.depth * 0.5 + actorRadius + 0.24;
       if (Math.abs(x - p.x) <= halfW && Math.abs(z - p.z) <= halfD) {
         return platTopY;
       }
@@ -506,11 +639,52 @@ export function checkPlatformEdgeMantle(
   return null;
 }
 
+/** Clamps an actor smoothly inside the union of currently active 5-sector walkable zones */
+export function clampToAlbaWalkableRegion(
+  x: number,
+  z: number,
+  actorRadius: number,
+  constraints: AlbaWorldConstraintState
+): { x: number; z: number; clamped: boolean } {
+  let bestDistSq = Infinity;
+  let bestX = x;
+  let bestZ = z;
+
+  for (let i = 0; i < ALBA_WALKABLE_ZONES.length; i++) {
+    const r = ALBA_WALKABLE_ZONES[i];
+    if (r.requiresBridge && !constraints.bridgeLowered) continue;
+    if (r.requiresEastWalkway && !constraints.eastWalkwayLowered) continue;
+
+    const minX = r.minX + actorRadius;
+    const maxX = r.maxX - actorRadius;
+    const minZ = r.minZ + actorRadius;
+    const maxZ = r.maxZ - actorRadius;
+    if (minX > maxX || minZ > maxZ) continue;
+
+    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+      return { x, z, clamped: false };
+    }
+
+    const cx = Math.max(minX, Math.min(maxX, x));
+    const cz = Math.max(minZ, Math.min(maxZ, z));
+    const dx = x - cx;
+    const dz = z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestX = cx;
+      bestZ = cz;
+    }
+  }
+
+  return { x: bestX, z: bestZ, clamped: true };
+}
+
 /**
  * Pure XZ solid collision solver with smooth sliding (3 iterative passes):
- * - Circle-vs-Circle (tree trunks, boulders, pillars, shrine, campfire, archway columns)
- * - Circle-vs-AABB (stone platform vertical side walls, merchant counter, locked zone barriers)
- * - Outer cliff / corridor wall clamping
+ * - Circle-vs-Circle (tree trunks, boulders, pillars, torches, camp structures, runestones)
+ * - Circle-vs-AABB (platforms, sealed doors, barrier gates, pushable runic blocks, temple walls)
+ * - World perimeter / 5-sector walkable cliff & chasm clamping
  */
 export function resolveSolidCollisionsXZ(
   startX: number,
@@ -520,14 +694,14 @@ export function resolveSolidCollisionsXZ(
   circles: readonly CircleCollider[],
   boxes: readonly BoxCollider[],
   worldId: WorldId,
-  sanctuaryRadius = 29
+  sanctuaryRadius = 29,
+  constraints: AlbaWorldConstraintState = { bridgeLowered: false, eastWalkwayLowered: false }
 ): { x: number; z: number; collided: boolean } {
   let x = startX;
   let z = startZ;
   let collided = false;
 
   for (let pass = 0; pass < 3; pass++) {
-    // 1. Circle obstacles (tree trunks, boulders, runestones, pillars, campfire)
     for (let i = 0; i < circles.length; i++) {
       const c = circles[i];
       if (c.maxY !== undefined && feetY >= c.maxY - 0.5) continue;
@@ -548,7 +722,6 @@ export function resolveSolidCollisionsXZ(
       }
     }
 
-    // 2. Axis-aligned solid boxes (platform side walls, camp stall counter, locked zone gates)
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
       if (b.active === false) continue;
@@ -568,7 +741,6 @@ export function resolveSolidCollisionsXZ(
           x += dx * push;
           z += dz * push;
         } else {
-          // Center slipped inside box: push out toward nearest face + actorRadius
           const penLeft = Math.abs(x - b.minX);
           const penRight = Math.abs(b.maxX - x);
           const penFront = Math.abs(z - b.minZ);
@@ -582,7 +754,6 @@ export function resolveSolidCollisionsXZ(
       }
     }
 
-    // 3. World perimeter / canyon cliff walls
     if (worldId === 'sanctuary') {
       const maxR = sanctuaryRadius - actorRadius;
       const d = Math.hypot(x, z);
@@ -593,20 +764,10 @@ export function resolveSolidCollisionsXZ(
         z *= s;
       }
     } else {
-      if (z > ALBA_MAX_Z - actorRadius) {
-        z = ALBA_MAX_Z - actorRadius;
-        collided = true;
-      } else if (z < ALBA_MIN_Z + actorRadius) {
-        z = ALBA_MIN_Z + actorRadius;
-        collided = true;
-      }
-      const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
-      const maxOffset = Math.max(1.5, halfWidth - actorRadius);
-      if (x > centerX + maxOffset) {
-        x = centerX + maxOffset;
-        collided = true;
-      } else if (x < centerX - maxOffset) {
-        x = centerX - maxOffset;
+      const clamped = clampToAlbaWalkableRegion(x, z, actorRadius, constraints);
+      if (clamped.clamped) {
+        x = clamped.x;
+        z = clamped.z;
         collided = true;
       }
     }
@@ -615,9 +776,190 @@ export function resolveSolidCollisionsXZ(
   return { x, z, collided };
 }
 
-export function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
+// ==================== TACTICAL ENEMY ARCHETYPE & CLASSIC ZELDA COMBAT MATH ====================
+
+/**
+ * Determines whether an incoming attack from (attackerX, attackerZ) is strictly blocked
+ * by a Shielded Sentinel's heavy iron shield:
+ * - Blocks frontal attacks within a ~138° cone while Sentinel is guarding/approaching/winding up.
+ * - Vulnerable from flanks/back (dot <= 0.35) OR during post-swing 'recover' vulnerability window!
+ */
+export function isAttackBlockedByShield(
+  attackerX: number,
+  attackerZ: number,
+  targetX: number,
+  targetZ: number,
+  targetYaw: number,
+  targetState: string,
+  attackKind: 'sword' | 'staff' | 'special'
+): { blocked: boolean; guardBroken: boolean } {
+  if (targetState === 'recover' || targetState === 'ko' || targetState === 'stunned') {
+    return { blocked: false, guardBroken: false };
+  }
+  const dx = attackerX - targetX;
+  const dz = attackerZ - targetZ;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.001) return { blocked: false, guardBroken: false };
+
+  const forwardX = Math.sin(targetYaw);
+  const forwardZ = Math.cos(targetYaw);
+  const facingDot = (dx * forwardX + dz * forwardZ) / len;
+
+  // Classic Zelda strict frontal shield block (~138° arc in front)
+  if (facingDot > 0.35) {
+    if (attackKind === 'special') {
+      // Charged Whirlwind breaks guard stance and staggers the Sentinel!
+      return { blocked: false, guardBroken: true };
+    }
+    return { blocked: true, guardBroken: false };
+  }
+  return { blocked: false, guardBroken: false };
+}
+
+export function getTacticalEnemyMaxHp(
+  archetype: EnemyArchetype,
+  sector: Act1SectorId,
+  isElite = false
+): number {
+  // Challenging classic Zelda scaling: North Sanctuary & Quarry hit noticeably harder & last longer!
+  const sectorMult =
+    sector === 'norte' ? 1.45 : sector === 'este' ? 1.18 : sector === 'sur' ? 1.12 : 1.0;
+  if (isElite) return Math.round(360 * (sector === 'norte' ? 1.15 : 1.0));
+  const base = archetype === 'shield' ? 135 : archetype === 'lancer' ? 92 : 76;
+  return Math.round(base * sectorMult);
+}
+
+export function getTacticalEnemyDamage(
+  archetype: EnemyArchetype,
+  sector: Act1SectorId,
+  isElite = false
+): number {
+  const sectorBonus = sector === 'norte' ? 6 : sector === 'este' ? 3 : sector === 'sur' ? 2 : 0;
+  if (isElite) return 26 + sectorBonus;
+  if (archetype === 'shield') return 19 + sectorBonus;
+  if (archetype === 'lancer') return 16 + sectorBonus;
+  return 12 + sectorBonus;
+}
+
+export function getTacticalEnemyBrillanoDrop(archetype: EnemyArchetype, isElite = false): number {
+  if (isElite) return 24;
+  if (archetype === 'shield') return 7;
+  if (archetype === 'lancer') return 5;
+  return 3;
+}
+
+// ==================== PUZZLES & QUEST EVALUATORS ====================
+
+export interface WestTorchTimerState {
+  litIds: string[];
+  remaining: number;
+  solved: boolean;
+}
+
+/** Pure West Forest timed 3-torch puzzle tick & light resolver */
+export function advanceWestTorchPuzzle(
+  state: WestTorchTimerState,
+  dt: number,
+  newlyLitId?: string
+): { next: WestTorchTimerState; justSolved: boolean; justExpired: boolean } {
+  if (state.solved) {
+    return { next: state, justSolved: false, justExpired: false };
+  }
+  const litSet = new Set(state.litIds);
+  let remaining = state.remaining;
+
+  if (newlyLitId) {
+    if (litSet.size === 0) {
+      remaining = ACT1_WEST_TORCH_DURATION;
+    }
+    litSet.add(newlyLitId);
+    if (litSet.size >= ACT1_WEST_TORCHES_TOTAL) {
+      return {
+        next: { litIds: Array.from(litSet), remaining: 0, solved: true },
+        justSolved: true,
+        justExpired: false,
+      };
+    }
+  }
+
+  if (litSet.size > 0 && dt > 0) {
+    remaining -= dt;
+    if (remaining <= 0) {
+      return {
+        next: { litIds: [], remaining: 0, solved: false },
+        justSolved: false,
+        justExpired: true,
+      };
+    }
+  }
+
+  return {
+    next: { litIds: Array.from(litSet), remaining, solved: false },
+    justSolved: false,
+    justExpired: false,
+  };
+}
+
+/** Evaluates whether each sanctuary pressure plate has a pushable runic block seated within snap radius */
+export function evaluatePressurePlates(
+  blocks: ReadonlyArray<{ x: number; z: number }>,
+  plates: ReadonlyArray<{ x: number; z: number }>,
+  snapRadius = 1.45
+): { plateStates: boolean[]; allSolved: boolean } {
+  const plateStates = plates.map((plate) =>
+    blocks.some((b) => Math.hypot(b.x - plate.x, b.z - plate.z) <= snapRadius)
+  );
+  return {
+    plateStates,
+    allSolved: plateStates.length > 0 && plateStates.every(Boolean),
+  };
+}
+
+/** Counts Runic Keys collected across Sector Oeste & Sector Este (0..2) */
+export function getRunicKeyCount(progress: Act1ProgressData): number {
+  return (progress.westKeyCollected ? 1 : 0) + (progress.eastKeyCollected ? 1 : 0);
+}
+
+/** Checks if Aranel can unseal the North Sector Sealed Door (requires 2/2 Runic Keys) */
+export function canOpenNorthSealedDoor(progress: Act1ProgressData): boolean {
+  return getRunicKeyCount(progress) >= ACT1_RUNIC_KEYS_TOTAL;
+}
+
+/** Checks if the North Sanctuary Trial Chamber inner gate is solved */
+export function isNorthSanctuaryTrialComplete(progress: Act1ProgressData): boolean {
+  return progress.northBlocksSolved && progress.northCrystalsSolved && progress.northGuardianDefeated;
+}
+
+/** Projects a world (x, z) point into circular minimap SVG coordinates rotated by camera yaw */
+export function projectToCircularMinimap(
+  targetX: number,
+  targetZ: number,
+  playerX: number,
+  playerZ: number,
+  camYaw: number,
+  worldRange = 135,
+  mapRadiusPx = 44
+): { x: number; y: number; clamped: boolean } {
+  const dx = targetX - playerX;
+  const dz = targetZ - playerZ;
+  // Rotate relative vector by +camYaw so camera forward (-sin, -cos) maps to minimap UP (0, -1)
+  const cos = Math.cos(camYaw);
+  const sin = Math.sin(camYaw);
+  const rx = dx * cos - dz * sin;
+  const rz = dx * sin + dz * cos;
+
+  const scale = mapRadiusPx / Math.max(1, worldRange);
+  let mx = rx * scale;
+  let my = rz * scale;
+  const dist = Math.hypot(mx, my);
+  const maxR = mapRadiusPx - 4;
+  let clamped = false;
+  if (dist > maxR && dist > 0.001) {
+    mx = (mx / dist) * maxR;
+    my = (my / dist) * maxR;
+    clamped = true;
+  }
+  return { x: Number(mx.toFixed(2)), y: Number(my.toFixed(2)), clamped };
 }
 
 export function computeMovementSpeed(
@@ -652,13 +994,6 @@ export interface DrevonDamageResolution {
   triggerTwist: boolean;
 }
 
-/**
- * Pure 4-phase Drevon combat resolver:
- * - While Drevon's Arcane Shield is active (enemy wave still alive), all damage is blocked (0 dmg).
- * - Once the wave is cleared, Drevon can be damaged down to his current phase floor (75% -> 50% -> 25% -> 0%).
- * - Reaching a phase floor advances Drevon to the next phase and re-activates his Arcane Shield for the next wave.
- * - Dropping Drevon to <= 0 HP in Phase 4 triggers the Prologue kidnapping twist!
- */
 export function resolveDrevonPhaseDamage(
   currentHp: number,
   maxHp: number,
@@ -710,8 +1045,11 @@ export function resolveDrevonPhaseDamage(
   };
 }
 
-/** Legacy helper preserved for compatibility: Phase 4 completion triggers Prologue twist */
-export function shouldTriggerPrologueTwist(drevonHp: number, drevonMaxHp: number, drevonPhase = DREVON_TOTAL_PHASES): boolean {
+export function shouldTriggerPrologueTwist(
+  drevonHp: number,
+  drevonMaxHp: number,
+  drevonPhase = DREVON_TOTAL_PHASES
+): boolean {
   if (drevonMaxHp <= 0) return false;
   return drevonPhase >= DREVON_TOTAL_PHASES && drevonHp <= 0;
 }
@@ -722,20 +1060,16 @@ export function getEnemyBrillanoDropCount(variant: 'chaser' | 'ranged' | 'brute'
   return 2;
 }
 
-/**
- * Balanced enemy durability curve so Act I battles reward dodging, sword/staff weaving,
- * positioning, and spending Brillanos at Bram's camp instead of instant 2-hit kills.
- */
 export function getGoblinMaxHp(
   variant: 'chaser' | 'ranged' | 'brute',
   worldId: WorldId,
   isBoss = false
 ): number {
-  if (isBoss) return 340;
+  if (isBoss) return 360;
   if (worldId === 'alba') {
     if (variant === 'brute') return 145;
-    if (variant === 'ranged') return 68;
-    return 82;
+    if (variant === 'ranged') return 88;
+    return 80;
   }
   if (variant === 'brute') return 92;
   if (variant === 'ranged') return 46;
@@ -752,12 +1086,12 @@ export function computeAttackDamage(
   const staffMult = 1 + (Math.max(1, upgrades.staffLevel) - 1) * 0.35;
 
   if (weapon === 'special') {
-    return Math.round(24 * ((swordMult + staffMult) * 0.5));
+    return Math.round(28 * ((swordMult + staffMult) * 0.5));
   }
   if (weapon === 'staff') {
-    return Math.round(14 * staffMult);
+    return Math.round(15 * staffMult);
   }
-  const base = comboStep === 3 ? 19 : 12;
+  const base = comboStep === 3 ? 21 : 13;
   const boosted = base * swordMult;
   return Math.round(isCrouching ? boosted * 1.15 : boosted);
 }
@@ -776,7 +1110,6 @@ export interface BrillanoPurchaseResult {
   nextState: BrillanoPurchaseState;
 }
 
-/** Pure Brillano currency shop transaction resolver */
 export function resolveBrillanoPurchase(
   state: BrillanoPurchaseState,
   itemId: BrillanoShopItemId
@@ -813,7 +1146,6 @@ export function resolveBrillanoPurchase(
   if (itemId === 'elixir' && currentElixirs >= MAX_ELIXIRS) {
     return { ok: false, reason: 'max_elixirs', nextState: state };
   }
-
   if (state.brillanos < cost) {
     return { ok: false, reason: 'insufficient_funds', nextState: state };
   }
@@ -832,7 +1164,7 @@ export function resolveBrillanoPurchase(
     nextUpgrades.staffLevel += 1;
   } else if (itemId === 'vitality') {
     nextUpgrades.vitalityLevel += 1;
-    nextMaxHp += 20;
+    nextMaxHp += 25;
     nextHp = nextMaxHp;
   } else if (itemId === 'agility') {
     nextUpgrades.agilityLevel += 1;
@@ -853,108 +1185,141 @@ export function resolveBrillanoPurchase(
 export function getShopItemCurrentCost(itemId: BrillanoShopItemId, upgrades: PlayerUpgrades): number {
   const item = BRILLANO_SHOP_CATALOG.find((i) => i.id === itemId);
   if (!item) return 0;
-  if (itemId === 'sword') return item.cost + (Math.max(1, upgrades.swordLevel ?? 1) - 1) * 14;
-  if (itemId === 'staff') return item.cost + (Math.max(1, upgrades.staffLevel ?? 1) - 1) * 14;
-  if (itemId === 'vitality') return item.cost + (Math.max(1, upgrades.vitalityLevel ?? 1) - 1) * 16;
-  if (itemId === 'agility') return item.cost + (Math.max(1, upgrades.agilityLevel ?? 1) - 1) * 14;
+  if (itemId === 'sword') return item.cost + (Math.max(1, upgrades.swordLevel ?? 1) - 1) * 20;
+  if (itemId === 'staff') return item.cost + (Math.max(1, upgrades.staffLevel ?? 1) - 1) * 20;
+  if (itemId === 'vitality') return item.cost + (Math.max(1, upgrades.vitalityLevel ?? 1) - 1) * 24;
+  if (itemId === 'agility') return item.cost + (Math.max(1, upgrades.agilityLevel ?? 1) - 1) * 18;
   return item.cost;
 }
 
-/** Pure Act I First-Hour 5-Stage chained milestone evaluator */
-export function evaluateAct1Tramo(progress: Act1ProgressData): {
+/** Open-world Act I milestone & completion evaluator */
+export function evaluateAct1RegionProgress(progress: Act1ProgressData): {
   nextTramo: Act1Tramo;
   advanced: boolean;
-  hour1Complete: boolean;
+  regionComplete: boolean;
 } {
-  let nextTramo: Act1Tramo = progress.tramo;
-  // Etapa 1 -> 2: Clear woodland patrols & gather scattered Brillanos
-  if (
-    nextTramo === 1 &&
-    progress.tramo1EnemiesDefeated >= ACT1_TRAMO1_ENEMIES_TARGET &&
-    progress.tramo1BrillanosCollected >= ACT1_TRAMO1_BRILLANOS_TARGET
-  ) {
+  const keys = getRunicKeyCount(progress);
+  let nextTramo: Act1Tramo = 1;
+  if (progress.explorerTalked || progress.campVisited || keys > 0 || progress.bridgeLowered) {
     nextTramo = 2;
   }
-  // Etapa 2 -> 3: Visit Bram's camp & purchase at least 1 upgrade or supply
-  if (nextTramo === 2 && progress.campVisited && progress.shopPurchasedInCamp) {
+  if (keys >= ACT1_RUNIC_KEYS_TOTAL && progress.bridgeLowered) {
     nextTramo = 3;
   }
-  // Etapa 3 -> 4: Activate all 3 Echo Crystal switches in the ruins
-  if (nextTramo === 3 && progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL) {
+  if (progress.northDoorOpened) {
     nextTramo = 4;
   }
-  // Etapa 4 -> 5: Clear BOTH canyon ambush waves (Wave 1 agile goblins + Wave 2 reinforced group & Sentinel Korvak)
-  if (nextTramo === 4 && progress.ambushWave1Cleared && progress.ambushDefeated) {
+  if (isNorthSanctuaryTrialComplete(progress)) {
     nextTramo = 5;
   }
-  // Etapa 5 -> Complete: Climb to the elevated Mirador & inspect Nadia's clue (with optional relic)
-  const hour1Complete = nextTramo === 5 && progress.ambushDefeated && progress.nadiaClueFound;
+  const regionComplete = nextTramo === 5 && progress.nadiaClueFound;
   return {
     nextTramo,
-    advanced: nextTramo !== progress.tramo,
-    hour1Complete,
+    advanced: nextTramo > progress.tramo,
+    regionComplete,
   };
-}
-
-export function isAct1ObjectiveComplete(
-  brillanosCollected: number,
-  brillanosTarget: number,
-  enemiesDefeated: number,
-  enemiesTarget: number
-): boolean {
-  return brillanosCollected >= brillanosTarget && enemiesDefeated >= enemiesTarget;
 }
 
 export function sanitizeSaveData(raw: unknown): SaveData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (obj.version !== 1) return null;
-  const phase = obj.phase === 'act1_playing' ? 'act1_playing' : obj.phase === 'prologue_battle' ? 'prologue_battle' : null;
+  const phase =
+    obj.phase === 'act1_playing' ? 'act1_playing' : obj.phase === 'prologue_battle' ? 'prologue_battle' : null;
   const worldId = obj.worldId === 'alba' ? 'alba' : obj.worldId === 'sanctuary' ? 'sanctuary' : null;
   if (!phase || !worldId) return null;
 
-  const rawSettings = (obj.settings && typeof obj.settings === 'object' ? obj.settings : {}) as Record<string, unknown>;
+  const rawSettings = (obj.settings && typeof obj.settings === 'object' ? obj.settings : {}) as Record<
+    string,
+    unknown
+  >;
   const settings: GameSettings = {
-    brightness: clampBrightness(typeof rawSettings.brightness === 'number' ? rawSettings.brightness : DEFAULT_SETTINGS.brightness),
-    musicEnabled: typeof rawSettings.musicEnabled === 'boolean' ? rawSettings.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
-    subtitlesEnabled: typeof rawSettings.subtitlesEnabled === 'boolean' ? rawSettings.subtitlesEnabled : DEFAULT_SETTINGS.subtitlesEnabled,
+    brightness: clampBrightness(
+      typeof rawSettings.brightness === 'number' ? rawSettings.brightness : DEFAULT_SETTINGS.brightness
+    ),
+    musicEnabled:
+      typeof rawSettings.musicEnabled === 'boolean' ? rawSettings.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
+    subtitlesEnabled:
+      typeof rawSettings.subtitlesEnabled === 'boolean'
+        ? rawSettings.subtitlesEnabled
+        : DEFAULT_SETTINGS.subtitlesEnabled,
     forceTouchControls:
       typeof rawSettings.forceTouchControls === 'boolean' ? rawSettings.forceTouchControls : null,
   };
 
-  const posObj = (obj.playerPos && typeof obj.playerPos === 'object' ? obj.playerPos : {}) as Record<string, unknown>;
-  const rawUpg = (obj.upgrades && typeof obj.upgrades === 'object' ? obj.upgrades : {}) as Record<string, unknown>;
+  const posObj = (obj.playerPos && typeof obj.playerPos === 'object' ? obj.playerPos : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawUpg = (obj.upgrades && typeof obj.upgrades === 'object' ? obj.upgrades : {}) as Record<
+    string,
+    unknown
+  >;
   const upgrades: PlayerUpgrades = {
     swordLevel:
       typeof rawUpg.swordLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.swordLevel))) : 1,
     staffLevel:
       typeof rawUpg.staffLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.staffLevel))) : 1,
     vitalityLevel:
-      typeof rawUpg.vitalityLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.vitalityLevel))) : 1,
+      typeof rawUpg.vitalityLevel === 'number'
+        ? Math.max(1, Math.min(3, Math.floor(rawUpg.vitalityLevel)))
+        : 1,
     agilityLevel:
-      typeof rawUpg.agilityLevel === 'number' ? Math.max(1, Math.min(3, Math.floor(rawUpg.agilityLevel))) : 1,
+      typeof rawUpg.agilityLevel === 'number'
+        ? Math.max(1, Math.min(3, Math.floor(rawUpg.agilityLevel)))
+        : 1,
   };
   const maxHp =
     typeof obj.playerMaxHp === 'number' && obj.playerMaxHp >= 100
-      ? Math.min(200, Math.round(obj.playerMaxHp))
-      : 100 + (upgrades.vitalityLevel - 1) * 20;
+      ? Math.min(220, Math.round(obj.playerMaxHp))
+      : 100 + (upgrades.vitalityLevel - 1) * 25;
 
   const rawA1 = (obj.act1Progress && typeof obj.act1Progress === 'object' ? obj.act1Progress : {}) as Record<
     string,
     unknown
   >;
-  const rawTramo =
-    typeof rawA1.tramo === 'number' ? Math.max(1, Math.min(ACT1_TOTAL_STAGES, Math.floor(rawA1.tramo))) : 1;
+  const validSectors: Act1SectorId[] = ['central', 'oeste', 'este', 'sur', 'norte'];
+  const parsedSector =
+    typeof rawA1.currentSector === 'string' && validSectors.includes(rawA1.currentSector as Act1SectorId)
+      ? (rawA1.currentSector as Act1SectorId)
+      : 'central';
+  const rawRelics = Array.isArray(rawA1.southRelicsCollected)
+    ? rawA1.southRelicsCollected.filter((id): id is string => typeof id === 'string')
+    : [];
+
   const act1Progress: Act1ProgressData = {
-    tramo: rawTramo as Act1Tramo,
+    currentSector: parsedSector,
+    campVisited: Boolean(rawA1.campVisited),
+    shopPurchasedInCamp: Boolean(rawA1.shopPurchasedInCamp),
+    explorerTalked: Boolean(rawA1.explorerTalked),
+    bridgeLowered: Boolean(rawA1.bridgeLowered),
+    westTorchesSolved: Boolean(rawA1.westTorchesSolved),
+    westKeyCollected: Boolean(rawA1.westKeyCollected),
+    eastAmbushWave:
+      typeof rawA1.eastAmbushWave === 'number'
+        ? Math.max(0, Math.min(2, Math.floor(rawA1.eastAmbushWave)))
+        : 0,
+    eastAmbushWave1Cleared: Boolean(rawA1.eastAmbushWave1Cleared),
+    eastAmbushCleared: Boolean(rawA1.eastAmbushCleared),
+    eastWalkwayLowered: Boolean(rawA1.eastWalkwayLowered),
+    eastKeyCollected: Boolean(rawA1.eastKeyCollected),
+    southRelicsCollected: Array.from(new Set(rawRelics)).slice(0, ACT1_SOUTH_RELICS_TOTAL),
+    southQuestCompleted: Boolean(rawA1.southQuestCompleted),
+    northDoorOpened: Boolean(rawA1.northDoorOpened),
+    northBlocksSolved: Boolean(rawA1.northBlocksSolved),
+    northCrystalsSolved: Boolean(rawA1.northCrystalsSolved),
+    northGuardianDefeated: Boolean(rawA1.northGuardianDefeated),
+    nadiaClueFound: Boolean(rawA1.nadiaClueFound),
+    tramo:
+      typeof rawA1.tramo === 'number'
+        ? (Math.max(1, Math.min(ACT1_TOTAL_STAGES, Math.floor(rawA1.tramo))) as Act1Tramo)
+        : 1,
     tramo1EnemiesDefeated:
       typeof rawA1.tramo1EnemiesDefeated === 'number' ? Math.max(0, Math.floor(rawA1.tramo1EnemiesDefeated)) : 0,
     tramo1BrillanosCollected:
       typeof rawA1.tramo1BrillanosCollected === 'number'
         ? Math.max(0, Math.floor(rawA1.tramo1BrillanosCollected))
         : 0,
-    campVisited: Boolean(rawA1.campVisited),
-    shopPurchasedInCamp: Boolean(rawA1.shopPurchasedInCamp),
     puzzleSwitchesActivated:
       typeof rawA1.puzzleSwitchesActivated === 'number'
         ? Math.max(0, Math.min(ACT1_PUZZLE_SWITCHES_TOTAL, Math.floor(rawA1.puzzleSwitchesActivated)))
@@ -964,8 +1329,24 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     ambushWave1Cleared: Boolean(rawA1.ambushWave1Cleared),
     ambushDefeated: Boolean(rawA1.ambushDefeated),
     relicCollected: Boolean(rawA1.relicCollected),
-    nadiaClueFound: Boolean(rawA1.nadiaClueFound),
   };
+
+  // Safe migration if loading an older Act I corridor save outside the new 5-sector bounds
+  let px = typeof posObj.x === 'number' && Number.isFinite(posObj.x) ? posObj.x : ACT1_ZONE1_SPAWN.x;
+  let pz = typeof posObj.z === 'number' && Number.isFinite(posObj.z) ? posObj.z : ACT1_ZONE1_SPAWN.z;
+  if (worldId === 'alba') {
+    const check = clampToAlbaWalkableRegion(px, pz, 0.55, {
+      bridgeLowered: act1Progress.bridgeLowered,
+      eastWalkwayLowered: act1Progress.eastWalkwayLowered,
+    });
+    if (check.clamped && Math.hypot(px - check.x, pz - check.z) > 12) {
+      px = ACT1_ZONE1_SPAWN.x;
+      pz = ACT1_ZONE1_SPAWN.z;
+    } else {
+      px = check.x;
+      pz = check.z;
+    }
+  }
 
   return {
     version: 1,
@@ -973,19 +1354,25 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     phase,
     worldId,
     actNumber: typeof obj.actNumber === 'number' ? obj.actNumber : worldId === 'alba' ? 1 : 0,
-    actTitle: typeof obj.actTitle === 'string' ? obj.actTitle : worldId === 'alba' ? 'Acto I: El Claro del Alba' : 'Prólogo: El Santuario',
+    actTitle:
+      typeof obj.actTitle === 'string'
+        ? obj.actTitle
+        : worldId === 'alba'
+        ? 'Acto I: El Claro del Alba'
+        : 'Prólogo: El Santuario',
     brillanos: typeof obj.brillanos === 'number' && obj.brillanos >= 0 ? Math.floor(obj.brillanos) : 0,
     elixirs:
       typeof obj.elixirs === 'number' && obj.elixirs >= 0
         ? Math.min(MAX_ELIXIRS, Math.floor(obj.elixirs))
         : 0,
-    playerHp: typeof obj.playerHp === 'number' && obj.playerHp > 0 ? Math.min(maxHp, Math.round(obj.playerHp)) : maxHp,
+    playerHp:
+      typeof obj.playerHp === 'number' && obj.playerHp > 0 ? Math.min(maxHp, Math.round(obj.playerHp)) : maxHp,
     playerMaxHp: maxHp,
-    defeatedEnemies: typeof obj.defeatedEnemies === 'number' && obj.defeatedEnemies >= 0 ? Math.floor(obj.defeatedEnemies) : 0,
-    playerPos: {
-      x: typeof posObj.x === 'number' && Number.isFinite(posObj.x) ? posObj.x : 0,
-      z: typeof posObj.z === 'number' && Number.isFinite(posObj.z) ? posObj.z : 6,
-    },
+    defeatedEnemies:
+      typeof obj.defeatedEnemies === 'number' && obj.defeatedEnemies >= 0
+        ? Math.floor(obj.defeatedEnemies)
+        : 0,
+    playerPos: { x: px, z: pz },
     upgrades,
     drevonPhase:
       typeof obj.drevonPhase === 'number'
@@ -1033,9 +1420,12 @@ export function loadStoredSettings(): GameSettings {
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     return {
       brightness: clampBrightness(parsed.brightness ?? DEFAULT_SETTINGS.brightness),
-      musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
+      musicEnabled:
+        typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
       subtitlesEnabled:
-        typeof parsed.subtitlesEnabled === 'boolean' ? parsed.subtitlesEnabled : DEFAULT_SETTINGS.subtitlesEnabled,
+        typeof parsed.subtitlesEnabled === 'boolean'
+          ? parsed.subtitlesEnabled
+          : DEFAULT_SETTINGS.subtitlesEnabled,
       forceTouchControls:
         typeof parsed.forceTouchControls === 'boolean' ? parsed.forceTouchControls : null,
     };
@@ -1065,12 +1455,6 @@ export interface AdaptiveQualityProfile {
   shadowMapSize: number;
 }
 
-/**
- * Deterministic Adaptive 4K Quality selector:
- * - Desktop with GPU -> Ultra 4K crisp sprites, high pixel ratio, dense wind-swaying grass & soft shadows
- * - Tablet / iPad with GPU -> Balanced HD crisp sprites & smooth 60fps budgets
- * - Mobile or Software WebGL -> Smooth HD preserving identical visual layout and art fidelity
- */
 export function resolveAdaptiveQualityProfile(
   deviceKind: DeviceKind,
   isSoftwareGl: boolean,
@@ -1138,10 +1522,6 @@ export interface ChromaPixelResult {
   a: number;
 }
 
-/**
- * Pure per-pixel Chroma-Key + Edge Spill Suppression math for ultra-crisp HD-2D sprite cutouts.
- * Removes outer backgrounds AND enclosed pockets (between legs, branches, wings) with anti-aliased edges.
- */
 export function computeChromaKeyPixel(
   r: number,
   g: number,
@@ -1149,15 +1529,11 @@ export function computeChromaKeyPixel(
   mode: ChromaKeyMode
 ): ChromaPixelResult {
   if (mode === 'magenta') {
-    // Pure neon magenta (#FF00FF) has high min(r, b) and near-zero g
     const keyScore = Math.min(r, b) - g;
-    if (keyScore >= 96) {
-      return { r, g, b, a: 0 };
-    }
+    if (keyScore >= 96) return { r, g, b, a: 0 };
     if (keyScore > 34) {
       const t = (96 - keyScore) / 62;
       const alpha = Math.round(t * t * 255);
-      // Suppress magenta halo spill along semi-transparent edges
       const spill = 1 - t;
       const targetNeutral = Math.min(255, g + 26);
       const nr = Math.round(r * (1 - spill * 0.65) + targetNeutral * (spill * 0.65));
@@ -1167,16 +1543,12 @@ export function computeChromaKeyPixel(
     return { r, g, b, a: 255 };
   }
 
-  // Green chroma-key (#00FF00) for Drevon (preserves violet-magenta lightning 100% untouched)
   const maxRB = Math.max(r, b);
   const keyScore = g - maxRB;
-  if (keyScore >= 86) {
-    return { r, g, b, a: 0 };
-  }
+  if (keyScore >= 86) return { r, g, b, a: 0 };
   if (keyScore > 26) {
     const t = (86 - keyScore) / 60;
     const alpha = Math.round(t * t * 255);
-    // Neutralize green fringe spill on dark wing bones & violet lightning edges
     const ng = Math.min(g, Math.round(maxRB + 8 * t));
     return { r, g: ng, b, a: alpha };
   }
@@ -1185,12 +1557,6 @@ export function computeChromaKeyPixel(
 
 export type TouchJoystickZone = 'left' | 'right' | null;
 
-/**
- * Determines which floating virtual joystick activates for a touch-down point:
- * - Touching on top of ANY button or interactive UI control -> null (never activates a joystick)
- * - Touching empty screen space on the LEFT half -> 'left' (movement joystick)
- * - Touching empty screen space on the RIGHT half -> 'right' (camera joystick; never left!)
- */
 export function resolveTouchJoystickZone(
   clientX: number,
   viewportWidth: number,
@@ -1210,7 +1576,6 @@ export interface JoystickVectorResult {
   dy: number;
 }
 
-/** Clamps a floating joystick drag delta to a circular radius with smooth deadzone */
 export function computeJoystickVector(
   originX: number,
   originY: number,
@@ -1239,7 +1604,6 @@ export function computeJoystickVector(
   };
 }
 
-/** Builds a clean initial save slot immediately upon creating a new game on this device */
 export function createInitialNewGameSave(settings: GameSettings): SaveData {
   return {
     version: 1,
@@ -1256,9 +1620,7 @@ export function createInitialNewGameSave(settings: GameSettings): SaveData {
     playerPos: { x: -1.6, z: 5.2 },
     upgrades: { ...DEFAULT_UPGRADES },
     drevonPhase: 1,
-    act1Progress: { ...DEFAULT_ACT1_PROGRESS },
+    act1Progress: { ...DEFAULT_ACT1_PROGRESS, southRelicsCollected: [] },
     settings: { ...settings },
   };
 }
-
-

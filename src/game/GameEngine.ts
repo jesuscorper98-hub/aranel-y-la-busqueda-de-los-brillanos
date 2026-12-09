@@ -7,83 +7,126 @@ import {
   createBotw3dWorldBackdrop,
   createBrillanoMesh,
   createBrillanoShrine,
+  createCrackedBoulder,
   createCrystalSwitchPillar,
   createDestructibleProp,
+  createDrawbridgeDeck,
+  createDrawbridgeMechanism,
   createDrevonRig,
   createGoblinRig,
   createHighlightedBrillanoRelic,
+  createInjuredExplorerNpc,
+  createLostRelicPedestal,
   createLushFoliagePatch,
   createMerchantCamp,
   createNadiaClueMesh,
   createNadiaRig,
   createNaturalTree,
   createOrganicBoulder,
+  createPressurePlate,
+  createPushableRunicBlock,
+  createRunicChest,
+  createRunicTorchBrazier,
+  createSealedRunicDoor,
   createStandingRunestone,
   createStonePlatform,
   createZoneBarrierGate,
   type CrystalSwitchRef,
+  type DrawbridgeDeckRef,
+  type DrawbridgeMechanismRef,
   type DrevonRig,
   type GoblinRig,
   type HumanoidRig,
+  type InjuredExplorerRef,
+  type LostRelicPedestalRef,
   type MerchantCampRef,
+  type PressurePlateRef,
+  type PushableRunicBlockRef,
+  type RunicChestRef,
+  type RunicTorchBrazierRef,
+  type SealedRunicDoorRef,
   type ZoneBarrierGateRef,
 } from './models';
 import {
-  ACT1_AMBUSH_TRIGGER_Z,
+  ACT1_BRIDGE_LEVER_POS,
   ACT1_CAMP_POS,
-  ACT1_GATE_1_2_POS,
-  ACT1_GATE_2_3_POS,
-  ACT1_GATE_3_4_POS,
-  ACT1_GATE_4_5_POS,
+  ACT1_EAST_AMBUSH_TRIGGER_X,
+  ACT1_EAST_KEY_CHEST_POS,
+  ACT1_EAST_WALKWAY_SWITCH_POS,
+  ACT1_EXPLORER_POS,
   ACT1_NADIA_CLUE_POS,
+  ACT1_NORTH_BLOCKS_INITIAL,
+  ACT1_NORTH_CRYSTALS,
+  ACT1_NORTH_DOOR_POS,
   ACT1_NORTH_GATE_POS,
+  ACT1_NORTH_INNER_GATE_POS,
+  ACT1_NORTH_PLATES,
   ACT1_PLATFORMS,
-  ACT1_PUZZLE_SWITCHES_TOTAL,
   ACT1_RELIC_POS,
-  ACT1_TOTAL_STAGES,
+  ACT1_RUNIC_KEYS_TOTAL,
+  ACT1_SECTOR_LABELS,
+  ACT1_SECTOR_SHORT,
+  ACT1_SOUTH_RELICS,
+  ACT1_SOUTH_RELICS_TOTAL,
   ACT1_TRAMO1_BRILLANOS_TARGET,
   ACT1_TRAMO1_ENEMIES_TARGET,
-  ACT1_TRAMO_META,
+  ACT1_WEST_KEY_CHEST_POS,
+  ACT1_WEST_SEAL_POS,
+  ACT1_WEST_TORCHES,
+  ACT1_WEST_TORCH_DURATION,
   ACT1_ZONE1_SPAWN,
-  ALBA_MAX_Z,
-  ALBA_MIN_Z,
+  ALBA_WALKABLE_ZONES,
   DEFAULT_ACT1_PROGRESS,
   DEFAULT_SETTINGS,
   DEFAULT_UPGRADES,
   DREVON_TOTAL_PHASES,
+  advanceWestTorchPuzzle,
+  canOpenNorthSealedDoor,
   checkPlatformEdgeMantle,
   computeAttackDamage,
   computeExposureFromBrightness,
   computeMovementSpeed,
   computeStaminaRegenRate,
   detectDeviceProfile,
-  evaluateAct1Tramo,
-  getAct1ZoneAtZ,
+  evaluateAct1RegionProgress,
+  evaluatePressurePlates,
+  getAct1SectorAt,
   getAlbaBaseElevation,
-  getAlbaCorridorCrossSection,
   getDrevonWaveSpec,
   getEnemyBrillanoDropCount,
   getGoblinMaxHp,
+  getRunicKeyCount,
+  getTacticalEnemyBrillanoDrop,
+  getTacticalEnemyDamage,
+  getTacticalEnemyMaxHp,
   groundHeightAt,
+  isAttackBlockedByShield,
+  isNorthSanctuaryTrialComplete,
   resolveAdaptiveQualityProfile,
   resolveBrillanoPurchase,
   resolveDrevonPhaseDamage,
   resolveSolidCollisionsXZ,
   surfaceHeightAt,
   type AdaptiveQualityProfile,
+  type AlbaWorldConstraintState,
   type BoxCollider,
   type CircleCollider,
 } from './rules';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import type {
   Act1ProgressData,
+  Act1SectorId,
   Act1Tramo,
   ActionButtonName,
+  ActivePuzzleTimer,
   BrillanoShopItemId,
+  EnemyArchetype,
   GamePhase,
   GameSettings,
   HudSnapshot,
   InteractPromptState,
+  MinimapMarker,
+  MinimapSnapshot,
   PlayerUpgrades,
   SaveData,
   SubtitleState,
@@ -94,10 +137,13 @@ import type {
 interface GoblinEntity {
   id: number;
   variant: 'chaser' | 'ranged' | 'brute';
-  tag?: 'tramo1' | 'tramo3' | 'ambush' | 'chief';
+  archetype?: EnemyArchetype;
+  sector?: Act1SectorId;
+  tag?: 'patrol' | 'east_ambush' | 'north_guardian' | 'chief';
   isBoss?: boolean;
   rig: GoblinRig;
   pos: THREE.Vector3;
+  homePos: THREE.Vector3;
   vel: THREE.Vector3;
   yaw: number;
   hp: number;
@@ -107,11 +153,13 @@ interface GoblinEntity {
   hitFlash: number;
   koTimer: number;
   gaitPhase: number;
+  chargeDir?: THREE.Vector3;
+  chargeAction?: 'bolt' | 'spear_charge';
 }
 
 interface DestructibleEntity {
   id: number;
-  kind: 'crate' | 'urn';
+  kind: 'crate' | 'urn' | 'cracked_rock';
   mesh: THREE.Group;
   pos: THREE.Vector3;
   destroyed: boolean;
@@ -120,6 +168,7 @@ interface DestructibleEntity {
 
 interface CrystalSwitchEntity {
   id: number;
+  key: string;
   ref: CrystalSwitchRef;
   pos: THREE.Vector3;
   activated: boolean;
@@ -213,26 +262,40 @@ export class GameEngine {
   private actorGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
 
-  // Act I First-Hour landmark refs & physical 4-zone solid colliders
+  // Act I 5-Sector Zelda Region landmark refs & dynamic mechanisms
   private merchantCampRef: MerchantCampRef | null = null;
+  private injuredExplorerRef: InjuredExplorerRef | null = null;
+  private northBridgeLeverRef: DrawbridgeMechanismRef | null = null;
+  private northDrawbridgeRef: DrawbridgeDeckRef | null = null;
+  private eastWalkwaySwitchRef: DrawbridgeMechanismRef | null = null;
+  private eastWalkwayDeckRef: DrawbridgeDeckRef | null = null;
+  private westTorches: Array<{ id: string; ref: RunicTorchBrazierRef; pos: THREE.Vector3; lit: boolean }> = [];
+  private westTorchTimer = 0;
+  private westSealGateRef: ZoneBarrierGateRef | null = null;
+  private westSealBox: BoxCollider | null = null;
+  private westKeyChestRef: RunicChestRef | null = null;
+  private eastKeyChestRef: RunicChestRef | null = null;
+  private southRelics: Array<{ id: string; ref: LostRelicPedestalRef; pos: THREE.Vector3; collected: boolean }> = [];
+  private northSealedDoorRef: SealedRunicDoorRef | null = null;
+  private northDoorBox: BoxCollider | null = null;
+  private northInnerGateRef: ZoneBarrierGateRef | null = null;
+  private northInnerGateBox: BoxCollider | null = null;
+  private pushBlocks: Array<{ id: string; ref: PushableRunicBlockRef; pos: THREE.Vector3; locked: boolean }> = [];
+  private pressurePlates: Array<{ id: string; ref: PressurePlateRef; pos: THREE.Vector3; active: boolean }> = [];
   private nadiaClueMesh: THREE.Group | null = null;
   private highlightedRelicMesh: THREE.Group | null = null;
   private destructibles: DestructibleEntity[] = [];
   private crystalSwitches: CrystalSwitchEntity[] = [];
-  private ambushSpawned = false;
+  private eastAmbushSpawned = false;
+  private northGuardiansSpawned = false;
   private albaBackdropGroup: THREE.Group | null = null;
   private sanctuaryCircles: CircleCollider[] = [];
   private sanctuaryBoxes: BoxCollider[] = [];
   private albaCircles: CircleCollider[] = [];
   private albaBoxes: BoxCollider[] = [];
-  private zoneGates: Array<{
-    id: string;
-    unlockTramo: Act1Tramo;
-    ref: ZoneBarrierGateRef;
-    box: BoxCollider;
-    pos: THREE.Vector3;
-  }> = [];
-  private announcedZones = new Set<Act1Tramo>();
+  private announcedSectors = new Set<Act1SectorId>();
+  private lastSector: Act1SectorId = 'central';
+  private shieldDeflectHintShown = false;
   private lastPlayerCollided = false;
 
   // Main characters
@@ -492,12 +555,12 @@ export class GameEngine {
   private buildTerrainMesh(worldId: WorldId): THREE.Mesh {
     const geo =
       worldId === 'alba'
-        ? new THREE.PlaneGeometry(240, 520, 72, 150)
+        ? new THREE.PlaneGeometry(340, 340, 86, 86)
         : new THREE.PlaneGeometry(160, 160, 52, 52);
     geo.rotateX(-Math.PI / 2);
     if (worldId === 'alba') {
-      // Shift corridor mesh to span z ∈ [-270, +250] covering the full ~440m 5-stage ascending valley
-      geo.translate(0, 0, -10);
+      // Span x ∈ [-170, +170], z ∈ [-186, +154] covering all 5 interconnected sectors cleanly
+      geo.translate(0, 0, -16);
     }
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -562,15 +625,15 @@ export class GameEngine {
         x = Math.cos(ang) * dist;
         z = Math.sin(ang) * dist;
       } else {
-        // Scatter tufts evenly along the entire 260m 4-zone corridor flanking the cobble road
-        const tZ = (i + 0.5) / count;
-        z = ALBA_MAX_Z - 2 - tZ * (ALBA_MAX_Z - ALBA_MIN_Z - 4);
-        const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
-        const side = i % 2 === 0 ? -1 : 1;
-        const hash = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
-        const minRoadClear = Math.min(halfWidth - 1.5, 3.2);
-        const offset = minRoadClear + hash * Math.max(1.2, halfWidth - minRoadClear - 0.8);
-        x = centerX + side * offset;
+        // Scatter lush meadow tufts across all 5 open-world sectors
+        const grassZones = ALBA_WALKABLE_ZONES.filter(
+          (zRect) => zRect.id !== 'north_drawbridge' && zRect.id !== 'east_walkway' && zRect.id !== 'north_sanctuary'
+        );
+        const zone = grassZones[i % grassZones.length];
+        const h1 = Math.abs(Math.sin(i * 12.9898 + 1.3) * 43758.5453) % 1;
+        const h2 = Math.abs(Math.sin(i * 78.233 + 3.7) * 43758.5453) % 1;
+        x = zone.minX + 2.2 + h1 * Math.max(2, zone.maxX - zone.minX - 4.4);
+        z = zone.minZ + 2.2 + h2 * Math.max(2, zone.maxZ - zone.minZ - 4.4);
       }
       const y = groundHeightAt(x, z, worldId);
 
@@ -756,19 +819,33 @@ export class GameEngine {
     this.buildGrassField('sanctuary', this.sanctuaryWorld);
   }
 
+  private getAlbaConstraints(): AlbaWorldConstraintState {
+    return {
+      bridgeLowered: this.act1Progress.bridgeLowered,
+      eastWalkwayLowered: this.act1Progress.eastWalkwayLowered,
+    };
+  }
+
   private buildAlbaWorld(): void {
     this.albaCircles = [];
     this.albaBoxes = [];
-    this.zoneGates = [];
+    this.westTorches = [];
+    this.southRelics = [];
+    this.pushBlocks = [];
+    this.pressurePlates = [];
+    this.westSealGateRef = null;
+    this.westSealBox = null;
+    this.northDoorBox = null;
+    this.northInnerGateBox = null;
 
-    // True 3D Zelda golden-dawn mountains, highland castle & volumetric clouds (follows gently along ~440m corridor)
+    // True 3D Zelda golden-dawn mountains, highland castle & volumetric clouds
     const backdrop = createBotw3dWorldBackdrop('alba', this.textures);
     this.albaBackdropGroup = backdrop.group;
     this.albaWorld.add(backdrop.group);
     this.clouds3D.push(...backdrop.clouds);
     this.albaWorld.add(this.buildTerrainMesh('alba'));
 
-    // Continuous sinuous mossy flagstone road connecting all 5 chained stages (~440m!)
+    // Mossy flagstone road helper connecting all 5 sectors from the Central Hub
     const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.cobbleMap,
@@ -779,104 +856,155 @@ export class GameEngine {
       roughness: 0.88,
       depthWrite: false,
     });
-    const slabGeo = new THREE.PlaneGeometry(5.8, 5.8);
+    const slabGeo = new THREE.PlaneGeometry(5.6, 5.6);
     slabGeo.rotateX(-Math.PI / 2);
     let slabIdx = 0;
-    for (let tz = 204; tz >= -220; tz -= 5.4) {
-      const { centerX } = getAlbaCorridorCrossSection(tz);
+    const addRoadSlab = (x: number, z: number, scale = 1.0) => {
       const slab = new THREE.Mesh(slabGeo, cobbleMat);
-      slab.position.set(centerX, groundHeightAt(centerX, tz, 'alba') + 0.032, tz);
-      slab.rotation.y = slabIdx * 0.56;
+      slab.scale.setScalar(scale);
+      slab.position.set(x, groundHeightAt(x, z, 'alba') + 0.04, z);
+      slab.rotation.y = slabIdx * 0.52;
       slab.receiveShadow = true;
       this.albaWorld.add(slab);
       slabIdx++;
-    }
-    // Side stone spur leading into Bram's Campamento in Etapa 2
-    for (const [tx, tz] of [
-      [-19.5, 76.0],
-      [-21.8, 74.0],
-      [-24.0, 72.0],
-    ]) {
-      const slab = new THREE.Mesh(slabGeo, cobbleMat);
-      slab.position.set(tx, groundHeightAt(tx, tz, 'alba') + 0.032, tz);
-      slab.rotation.y = 0.45;
-      slab.receiveShadow = true;
-      this.albaWorld.add(slab);
-    }
-    // Scenic stone lookout plaza atop Etapa 5 Mirador del Rastro de Nadia
-    const miradorPlazaGeo = new THREE.PlaneGeometry(15, 15);
+    };
+
+    // Central plaza + radiating flagstone roads to all 4 cardinal sectors
+    for (let rz = 24; rz >= -32; rz -= 5.6) addRoadSlab(0, rz, 1.15); // Central N-S spine
+    for (let rx = -14; rx >= -118; rx -= 5.8) addRoadSlab(rx, 0, 1.05); // West road into Arboleda Profunda
+    for (let rx = 14; rx <= 112; rx += 5.8) addRoadSlab(rx, 0, 1.05); // East road into Cantera
+    for (let rz = 30; rz <= 114; rz += 5.8) addRoadSlab(0, rz, 1.05); // South road into Ruinas Bajas
+    for (let rz = -58; rz >= -152; rz -= 5.6) addRoadSlab(0, rz, 1.15); // North Sanctuary & Mirador climb
+    // Central hub ring slabs toward Bram & Explorer
+    addRoadSlab(-8, 2, 1.1);
+    addRoadSlab(-13, 2, 1.1);
+    addRoadSlab(7, 5, 1.1);
+    addRoadSlab(11, 6, 1.05);
+
+    // Scenic stone lookout plaza atop Mirador de Nadia
+    const miradorPlazaGeo = new THREE.PlaneGeometry(16, 16);
     miradorPlazaGeo.rotateX(-Math.PI / 2);
     const miradorPlaza = new THREE.Mesh(miradorPlazaGeo, cobbleMat);
     miradorPlaza.position.set(
       ACT1_NADIA_CLUE_POS.x,
-      groundHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba') + 0.036,
+      groundHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba') + 0.045,
       ACT1_NADIA_CLUE_POS.z
     );
     miradorPlaza.receiveShadow = true;
     this.albaWorld.add(miradorPlaza);
 
-    // 4 PHYSICAL RUNIC BARRIER GATES sealing the rocky passes until each stage's milestone is completed!
-    // Full-height BoxColliders (no topY) & wide ±12m span prevent jumping over or slipping around locked passes.
-    const gateSpecs: Array<{ id: string; pos: { x: number; z: number }; unlockTramo: Act1Tramo; color: number }> = [
-      { id: 'gate_1_2', pos: ACT1_GATE_1_2_POS, unlockTramo: 2, color: 0xffa838 },
-      { id: 'gate_2_3', pos: ACT1_GATE_2_3_POS, unlockTramo: 3, color: 0x4ce8a8 },
-      { id: 'gate_3_4', pos: ACT1_GATE_3_4_POS, unlockTramo: 4, color: 0x58e8ff },
-      { id: 'gate_4_5', pos: ACT1_GATE_4_5_POS, unlockTramo: 5, color: 0xff5c6c },
-    ];
-    for (const gs of gateSpecs) {
-      const span = 14.8;
-      const gateRef = createZoneBarrierGate(this.textures, span, gs.color);
-      const gy = groundHeightAt(gs.pos.x, gs.pos.z, 'alba');
-      gateRef.group.position.set(gs.pos.x, gy, gs.pos.z);
-      this.albaWorld.add(gateRef.group);
+    const addSolidTree = (id: string, x: number, z: number, sc: number, seed: number) => {
+      const tree = createNaturalTree(this.textures, sc, 'golden', seed);
+      tree.position.set(x, groundHeightAt(x, z, 'alba'), z);
+      this.albaWorld.add(tree);
+      this.albaCircles.push({ id, x, z, radius: 0.85 * sc });
+    };
+    const addSolidBoulder = (id: string, x: number, z: number, sc: number, seed: number) => {
+      const rock = createOrganicBoulder(this.textures, sc, seed);
+      rock.position.set(x, groundHeightAt(x, z, 'alba'), z);
+      rock.rotation.set(0.06, seed * 0.7, 0.05);
+      this.albaWorld.add(rock);
+      this.albaCircles.push({ id, x, z, radius: 1.18 * sc });
+    };
 
-      // Solid stone pylons on both sides of the rocky pass
-      this.albaCircles.push(
-        { id: `${gs.id}_pylon_l`, x: gs.pos.x - span * 0.5, z: gs.pos.z, radius: 1.3 },
-        { id: `${gs.id}_pylon_r`, x: gs.pos.x + span * 0.5, z: gs.pos.z, radius: 1.3 }
-      );
-      // Full-height solid toggleable barrier wall blocking passage until unlocked (no topY -> unjumpable!)
-      const box: BoxCollider = {
-        id: `${gs.id}_barrier`,
-        minX: gs.pos.x - 12.0,
-        maxX: gs.pos.x + 12.0,
-        minZ: gs.pos.z - 1.2,
-        maxZ: gs.pos.z + 1.2,
-        active: true,
-      };
-      this.albaBoxes.push(box);
-      this.zoneGates.push({
-        id: gs.id,
-        unlockTramo: gs.unlockTramo,
-        ref: gateRef,
-        box,
-        pos: new THREE.Vector3(gs.pos.x, gy + 2.0, gs.pos.z),
-      });
-    }
-
-    // ETAPA 2: Bram's Campamento & Brillano Forge Altar (SOLID stall + campfire ring)
+    // ==================== 1. SECTOR CENTRAL: CAMPAMENTO, BRAM, EXPLORADOR Y PUENTE NORTE ====================
     this.merchantCampRef = createMerchantCamp(this.textures);
     const campY = groundHeightAt(ACT1_CAMP_POS.x, ACT1_CAMP_POS.z, 'alba');
     this.merchantCampRef.group.position.set(ACT1_CAMP_POS.x, campY, ACT1_CAMP_POS.z);
-    const campRot = 0.68;
-    this.merchantCampRef.group.rotation.y = campRot;
+    this.merchantCampRef.group.rotation.y = 0.78;
     this.albaWorld.add(this.merchantCampRef.group);
-    this.albaCircles.push({
-      id: 'alba_camp_stall',
-      x: ACT1_CAMP_POS.x,
-      z: ACT1_CAMP_POS.z,
-      radius: 2.45,
-    });
-    const fireWorldX = ACT1_CAMP_POS.x + 3.2 * Math.cos(campRot) + 2.1 * Math.sin(campRot);
-    const fireWorldZ = ACT1_CAMP_POS.z - 3.2 * Math.sin(campRot) + 2.1 * Math.cos(campRot);
-    this.albaCircles.push({
-      id: 'alba_camp_fire',
-      x: fireWorldX,
-      z: fireWorldZ,
-      radius: 1.05,
-    });
+    this.albaCircles.push({ id: 'camp_stall', x: ACT1_CAMP_POS.x, z: ACT1_CAMP_POS.z, radius: 2.4 });
 
-    // ETAPA 3: Walkable & Climbable Elevated Carved Stone Ruin Platforms (SOLID vertical walls!)
+    // Injured Explorer NPC seated on the eastern side of Central Camp
+    this.injuredExplorerRef = createInjuredExplorerNpc(this.textures);
+    const expY = groundHeightAt(ACT1_EXPLORER_POS.x, ACT1_EXPLORER_POS.z, 'alba');
+    this.injuredExplorerRef.group.position.set(ACT1_EXPLORER_POS.x, expY, ACT1_EXPLORER_POS.z);
+    this.injuredExplorerRef.group.rotation.y = -0.85;
+    this.albaWorld.add(this.injuredExplorerRef.group);
+    this.albaCircles.push({ id: 'camp_explorer', x: ACT1_EXPLORER_POS.x, z: ACT1_EXPLORER_POS.z, radius: 1.15 });
+
+    // Northern Drawbridge Mechanism Lever + Hinged Physical Drawbridge Deck over Chasm (z ∈ [-54, -36])
+    this.northBridgeLeverRef = createDrawbridgeMechanism(this.textures);
+    const levY = groundHeightAt(ACT1_BRIDGE_LEVER_POS.x, ACT1_BRIDGE_LEVER_POS.z, 'alba');
+    this.northBridgeLeverRef.group.position.set(ACT1_BRIDGE_LEVER_POS.x, levY, ACT1_BRIDGE_LEVER_POS.z);
+    this.albaWorld.add(this.northBridgeLeverRef.group);
+    this.albaCircles.push({ id: 'north_bridge_lever', x: ACT1_BRIDGE_LEVER_POS.x, z: ACT1_BRIDGE_LEVER_POS.z, radius: 0.95 });
+
+    this.northDrawbridgeRef = createDrawbridgeDeck(this.textures, 11.4, 20.5);
+    this.northDrawbridgeRef.hingeGroup.position.set(0, 0.25, -35.6);
+    this.northDrawbridgeRef.hingeGroup.rotation.x = 1.15; // Raised upright until lever activated!
+    this.albaWorld.add(this.northDrawbridgeRef.hingeGroup);
+
+    // Central Camp perimeter trees & runestones framing all 4 cardinal exits
+    const centralTrees: Array<[number, number, number]> = [
+      [-28, -26, 1.18], [-22, -28, 1.05], [22, -28, 1.15], [28, -24, 1.1],
+      [-28, 24, 1.16], [-20, 29, 1.08], [20, 28, 1.14], [28, 22, 1.12],
+      [-26, -11, 1.08], [26, -12, 1.06],
+    ];
+    centralTrees.forEach(([x, z, sc], i) => addSolidTree(`central_tree_${i}`, x, z, sc, i + 11));
+
+    // ==================== 2. SECTOR OESTE: ARBOLEDA PROFUNDA (LABERINTO + 3 ANTORCHAS + COFRE LLAVE 1) ====================
+    // Dense solid forest labyrinth corridors guiding the player around 3 timed torches
+    const westMazeTrees: Array<[number, number, number]> = [
+      // Corridor framing & central maze dividers
+      [-64, -18, 1.24], [-64, 16, 1.24], [-78, -28, 1.26], [-78, 26, 1.22],
+      [-86, -8, 1.22], [-86, 8, 1.2], [-96, -18, 1.24], [-96, 18, 1.24],
+      [-108, -28, 1.28], [-108, 26, 1.22], [-116, -6, 1.24], [-116, 12, 1.2],
+      [-126, 14, 1.22], [-134, 24, 1.24], [-136, 4, 1.2], [-66, -34, 1.2],
+      [-92, -36, 1.25], [-94, 36, 1.22], [-124, -36, 1.24], [-142, -36, 1.18],
+    ];
+    westMazeTrees.forEach(([x, z, sc], i) => addSolidTree(`west_tree_${i}`, x, z, sc, i + 41));
+
+    const westBoulders: Array<[number, number, number]> = [
+      [-70, -8, 1.28], [-88, 22, 1.22], [-104, -10, 1.32], [-120, 22, 1.25], [-132, -34, 1.24],
+    ];
+    westBoulders.forEach(([x, z, sc], i) => addSolidBoulder(`west_rock_${i}`, x, z, sc, i + 71));
+
+    // 3 Timed Runic Torch Braziers
+    for (const tSpec of ACT1_WEST_TORCHES) {
+      const ref = createRunicTorchBrazier(this.textures);
+      const ty = groundHeightAt(tSpec.x, tSpec.z, 'alba');
+      ref.group.position.set(tSpec.x, ty, tSpec.z);
+      this.albaWorld.add(ref.group);
+      this.albaCircles.push({ id: `torch_col_${tSpec.id}`, x: tSpec.x, z: tSpec.z, radius: 0.72 });
+      this.westTorches.push({
+        id: tSpec.id,
+        ref,
+        pos: new THREE.Vector3(tSpec.x, ty, tSpec.z),
+        lit: false,
+      });
+    }
+
+    // West Inner Grove Runic Seal Barrier blocking Chest 1 until all 3 timed torches are lit!
+    this.westSealGateRef = createZoneBarrierGate(this.textures, 12.6, 0xff9a34);
+    const wSealY = groundHeightAt(ACT1_WEST_SEAL_POS.x, ACT1_WEST_SEAL_POS.z, 'alba');
+    this.westSealGateRef.group.position.set(ACT1_WEST_SEAL_POS.x, wSealY, ACT1_WEST_SEAL_POS.z);
+    this.westSealGateRef.group.rotation.y = Math.PI / 2; // Runs N-S blocking westward entry to (-140, -22)
+    this.albaWorld.add(this.westSealGateRef.group);
+    this.westSealBox = {
+      id: 'west_grove_seal',
+      minX: ACT1_WEST_SEAL_POS.x - 1.4,
+      maxX: ACT1_WEST_SEAL_POS.x + 1.4,
+      minZ: ACT1_WEST_SEAL_POS.z - 8.5,
+      maxZ: ACT1_WEST_SEAL_POS.z + 8.5,
+      active: true,
+    };
+    this.albaBoxes.push(this.westSealBox);
+    // Solid mossy walls flanking the West chest alcove so player must pass through the seal!
+    this.albaBoxes.push(
+      { id: 'west_alcove_n', minX: -148, maxX: -128, minZ: -35, maxZ: -30.5, active: true },
+      { id: 'west_alcove_s', minX: -148, maxX: -128, minZ: -13.5, maxZ: -10.5, active: true }
+    );
+
+    // Runic Key 1 Treasure Chest inside West Inner Grove
+    this.westKeyChestRef = createRunicChest(this.textures);
+    const wChestY = groundHeightAt(ACT1_WEST_KEY_CHEST_POS.x, ACT1_WEST_KEY_CHEST_POS.z, 'alba');
+    this.westKeyChestRef.group.position.set(ACT1_WEST_KEY_CHEST_POS.x, wChestY, ACT1_WEST_KEY_CHEST_POS.z);
+    this.westKeyChestRef.group.rotation.y = Math.PI / 2;
+    this.albaWorld.add(this.westKeyChestRef.group);
+    this.albaCircles.push({ id: 'west_key_chest', x: ACT1_WEST_KEY_CHEST_POS.x, z: ACT1_WEST_KEY_CHEST_POS.z, radius: 1.05 });
+
+    // ==================== 3. SECTOR ESTE: CANTERA, PLATAFORMAS, PASARELA Y COFRE LLAVE 2 ====================
     for (const p of ACT1_PLATFORMS) {
       const py = groundHeightAt(p.x, p.z, 'alba');
       const plat = createStonePlatform(this.textures, p.width, p.depth, p.topY);
@@ -893,7 +1021,143 @@ export class GameEngine {
       });
     }
 
-    // ETAPA 5: Curved Ancient Mossy Portal Archway crowning the elevated Mirador del Alba (SOLID columns)
+    // Elevated Walkway Switch on top of east_step_4 (112, -18)
+    this.eastWalkwaySwitchRef = createDrawbridgeMechanism(this.textures);
+    const eSwY = surfaceHeightAt(ACT1_EAST_WALKWAY_SWITCH_POS.x, ACT1_EAST_WALKWAY_SWITCH_POS.z, 'alba', 999);
+    this.eastWalkwaySwitchRef.group.position.set(ACT1_EAST_WALKWAY_SWITCH_POS.x, eSwY, ACT1_EAST_WALKWAY_SWITCH_POS.z);
+    this.eastWalkwaySwitchRef.group.rotation.y = -Math.PI / 2;
+    this.albaWorld.add(this.eastWalkwaySwitchRef.group);
+    this.albaCircles.push({
+      id: 'east_walkway_switch',
+      x: ACT1_EAST_WALKWAY_SWITCH_POS.x,
+      z: ACT1_EAST_WALKWAY_SWITCH_POS.z,
+      radius: 0.9,
+    });
+
+    // Hinged East Quarry Walkway connecting (115.5, -18) -> (135.5, -18)
+    this.eastWalkwayDeckRef = createDrawbridgeDeck(this.textures, 7.2, 20.0);
+    this.eastWalkwayDeckRef.hingeGroup.position.set(115.6, eSwY - 0.15, -18);
+    this.eastWalkwayDeckRef.hingeGroup.rotation.y = -Math.PI / 2; // Deck extends along +X!
+    this.eastWalkwayDeckRef.deckGroup.rotation.x = 1.15; // Raised upright until switch activated!
+    this.albaWorld.add(this.eastWalkwayDeckRef.hingeGroup);
+
+    // Runic Key 2 Treasure Chest on Eastern Cliff Ledge (142, -18)
+    this.eastKeyChestRef = createRunicChest(this.textures);
+    const eChestY = surfaceHeightAt(ACT1_EAST_KEY_CHEST_POS.x, ACT1_EAST_KEY_CHEST_POS.z, 'alba', 999, {
+      bridgeLowered: false,
+      eastWalkwayLowered: true,
+    });
+    this.eastKeyChestRef.group.position.set(ACT1_EAST_KEY_CHEST_POS.x, eChestY, ACT1_EAST_KEY_CHEST_POS.z);
+    this.eastKeyChestRef.group.rotation.y = -Math.PI / 2;
+    this.albaWorld.add(this.eastKeyChestRef.group);
+    this.albaCircles.push({ id: 'east_key_chest', x: ACT1_EAST_KEY_CHEST_POS.x, z: ACT1_EAST_KEY_CHEST_POS.z, radius: 1.05 });
+
+    // Quarry rocks & highland pines
+    const eastBoulders: Array<[number, number, number]> = [
+      [62, -26, 1.35], [64, 24, 1.3], [80, -30, 1.4], [82, 28, 1.35],
+      [98, 26, 1.3], [112, 22, 1.35], [108, -32, 1.3], [68, 8, 1.2],
+    ];
+    eastBoulders.forEach(([x, z, sc], i) => addSolidBoulder(`east_rock_${i}`, x, z, sc, i + 91));
+    addSolidTree('east_tree_0', 58, -18, 1.08, 101);
+    addSolidTree('east_tree_1', 60, 20, 1.1, 102);
+    addSolidTree('east_tree_2', 94, 32, 1.12, 103);
+
+    // ==================== 4. SECTOR SUR: RUINAS BAJAS (MISIÓN SECUNDARIA · 3 RELIQUIAS) ====================
+    const southPillars: Array<[number, number, number, number]> = [
+      [-22, 68, 1.12, 0.3], [22, 68, 1.12, -0.3], [-38, 76, 1.08, 0.45], [38, 80, 1.1, -0.45],
+      [-18, 96, 1.16, 0.2], [18, 96, 1.16, -0.2], [-28, 114, 1.14, 0.4], [28, 114, 1.14, -0.4],
+    ];
+    southPillars.forEach(([rx, rz, sc, rot], idx) => {
+      const rune = createStandingRunestone(this.textures, sc);
+      rune.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
+      rune.rotation.y = rot;
+      this.albaWorld.add(rune);
+      this.albaCircles.push({ id: `south_rune_${idx}`, x: rx, z: rz, radius: 0.78 * sc });
+    });
+    const southTrees: Array<[number, number, number]> = [
+      [-42, 64, 1.18], [42, 66, 1.18], [-44, 102, 1.2], [44, 104, 1.2], [-14, 122, 1.15], [14, 122, 1.15],
+    ];
+    southTrees.forEach(([x, z, sc], i) => addSolidTree(`south_tree_${i}`, x, z, sc, i + 121));
+
+    // 3 Lost Relic Pedestals in Sector Sur
+    for (const rSpec of ACT1_SOUTH_RELICS) {
+      const ref = createLostRelicPedestal(this.textures);
+      const ry = groundHeightAt(rSpec.x, rSpec.z, 'alba');
+      ref.group.position.set(rSpec.x, ry, rSpec.z);
+      this.albaWorld.add(ref.group);
+      this.southRelics.push({
+        id: rSpec.id,
+        ref,
+        pos: new THREE.Vector3(rSpec.x, ry, rSpec.z),
+        collected: false,
+      });
+    }
+
+    // ==================== 5. SECTOR NORTE: PUERTA SELLADA, SANTUARIO DE PRUEBA Y MIRADOR ====================
+    this.northSealedDoorRef = createSealedRunicDoor(this.textures);
+    const doorY = groundHeightAt(ACT1_NORTH_DOOR_POS.x, ACT1_NORTH_DOOR_POS.z, 'alba');
+    this.northSealedDoorRef.group.position.set(ACT1_NORTH_DOOR_POS.x, doorY, ACT1_NORTH_DOOR_POS.z);
+    this.albaWorld.add(this.northSealedDoorRef.group);
+
+    // Solid temple walls flanking the Sealed Door + toggleable door leaf collider
+    this.albaBoxes.push(
+      { id: 'north_wall_left', minX: -30, maxX: -4.2, minZ: ACT1_NORTH_DOOR_POS.z - 1.8, maxZ: ACT1_NORTH_DOOR_POS.z + 1.8, active: true },
+      { id: 'north_wall_right', minX: 4.2, maxX: 30, minZ: ACT1_NORTH_DOOR_POS.z - 1.8, maxZ: ACT1_NORTH_DOOR_POS.z + 1.8, active: true }
+    );
+    this.northDoorBox = {
+      id: 'north_sealed_door_box',
+      minX: -4.4,
+      maxX: 4.4,
+      minZ: ACT1_NORTH_DOOR_POS.z - 1.6,
+      maxZ: ACT1_NORTH_DOOR_POS.z + 1.6,
+      active: true,
+    };
+    this.albaBoxes.push(this.northDoorBox);
+
+    // 2 Recessed Pressure Plates inside North Sanctuary
+    for (const pl of ACT1_NORTH_PLATES) {
+      const ref = createPressurePlate(this.textures);
+      const py = groundHeightAt(pl.x, pl.z, 'alba');
+      ref.group.position.set(pl.x, py, pl.z);
+      this.albaWorld.add(ref.group);
+      this.pressurePlates.push({
+        id: pl.id,
+        ref,
+        pos: new THREE.Vector3(pl.x, py, pl.z),
+        active: false,
+      });
+    }
+
+    // 2 Pushable Runic Weight Blocks inside North Sanctuary
+    for (const blk of ACT1_NORTH_BLOCKS_INITIAL) {
+      const ref = createPushableRunicBlock(this.textures);
+      const by = groundHeightAt(blk.x, blk.z, 'alba');
+      ref.group.position.set(blk.x, by, blk.z);
+      this.albaWorld.add(ref.group);
+      this.pushBlocks.push({
+        id: blk.id,
+        ref,
+        pos: new THREE.Vector3(blk.x, by, blk.z),
+        locked: false,
+      });
+    }
+
+    // Inner Sanctuary Gate sealing the final climb to Mirador de Nadia until Trial is solved!
+    this.northInnerGateRef = createZoneBarrierGate(this.textures, 14.4, 0x58e8ff);
+    const inGateY = groundHeightAt(ACT1_NORTH_INNER_GATE_POS.x, ACT1_NORTH_INNER_GATE_POS.z, 'alba');
+    this.northInnerGateRef.group.position.set(ACT1_NORTH_INNER_GATE_POS.x, inGateY, ACT1_NORTH_INNER_GATE_POS.z);
+    this.albaWorld.add(this.northInnerGateRef.group);
+    this.northInnerGateBox = {
+      id: 'north_inner_gate_box',
+      minX: -14.0,
+      maxX: 14.0,
+      minZ: ACT1_NORTH_INNER_GATE_POS.z - 1.3,
+      maxZ: ACT1_NORTH_INNER_GATE_POS.z + 1.3,
+      active: true,
+    };
+    this.albaBoxes.push(this.northInnerGateBox);
+
+    // Ancient Mossy Portal Archway crowning the Mirador de Nadia
     const arch = createAncientArchway(this.textures);
     arch.position.set(
       ACT1_NORTH_GATE_POS.x,
@@ -906,143 +1170,30 @@ export class GameEngine {
       { id: 'alba_north_arch_r', x: ACT1_NORTH_GATE_POS.x + 4.2, z: ACT1_NORTH_GATE_POS.z, radius: 1.15 }
     );
 
-    // Standing Runestones guiding the player along all 5 separated stages (ALL SOLID)
-    const albaRunes: Array<[number, number, number, number]> = [
-      [-7.2, 194.0, 1.0, 0.35],
-      [8.4, 152.0, 0.98, -0.45],
-      [-10.0, 96.0, 1.04, 0.42],
-      [-26.5, 58.0, 0.98, 0.52],
-      [18.5, 14.0, 1.1, -0.4],
-      [-4.0, -56.0, 1.06, 0.48],
-      [-14.0, -112.0, 1.12, 0.45],
-      [8.5, -124.0, 1.1, -0.45],
-      [-14.5, -148.0, 1.12, 0.5],
-      [4.5, -154.0, 1.08, -0.48],
-      [-9.2, -206.0, 1.14, 0.5],
-      [9.2, -206.0, 1.14, -0.5],
+    // Standing Runestones inside North Sanctuary & Mirador climb
+    const northRunes: Array<[number, number]> = [
+      [-10, -64], [10, -64], [-22, -80], [22, -80], [-10, -138], [10, -138],
     ];
-    albaRunes.forEach(([rx, rz, sc, rot], idx) => {
-      const rune = createStandingRunestone(this.textures, sc);
+    northRunes.forEach(([rx, rz], idx) => {
+      const rune = createStandingRunestone(this.textures, 1.12);
       rune.position.set(rx, groundHeightAt(rx, rz, 'alba'), rz);
-      rune.rotation.y = rot;
       this.albaWorld.add(rune);
-      this.albaCircles.push({ id: `alba_rune_${idx}`, x: rx, z: rz, radius: 0.72 * sc });
+      this.albaCircles.push({ id: `north_rune_${idx}`, x: rx, z: rz, radius: 0.78 });
     });
 
-    // Helper to place a solid tree or solid mossy boulder safely
-    const addSolidTree = (id: string, x: number, z: number, sc: number, seed: number) => {
-      const tree = createNaturalTree(this.textures, sc, 'golden', seed);
-      tree.position.set(x, groundHeightAt(x, z, 'alba'), z);
-      this.albaWorld.add(tree);
-      this.albaCircles.push({ id, x, z, radius: 0.85 * sc });
-    };
-    const addSolidBoulder = (id: string, x: number, z: number, sc: number, seed: number) => {
-      const rock = createOrganicBoulder(this.textures, sc, seed);
-      rock.position.set(x, groundHeightAt(x, z, 'alba'), z);
-      rock.rotation.set(0.06, seed * 0.7, 0.05);
-      this.albaWorld.add(rock);
-      this.albaCircles.push({ id, x, z, radius: 1.15 * sc });
-    };
-
-    // Border groves & cliff boulders lining BOTH flanks of all 5 stages (ALL SOLID!)
-    let propIdx = 0;
-    for (let z = 208; z >= -220; z -= 12.0) {
-      const { centerX, halfWidth } = getAlbaCorridorCrossSection(z);
-      // Keep clean sightlines directly across the 4 narrow pass gates
-      if (
-        Math.abs(z - ACT1_GATE_1_2_POS.z) < 6.5 ||
-        Math.abs(z - ACT1_GATE_2_3_POS.z) < 6.5 ||
-        Math.abs(z - ACT1_GATE_3_4_POS.z) < 6.5 ||
-        Math.abs(z - ACT1_GATE_4_5_POS.z) < 6.5
-      ) {
-        continue;
-      }
-      for (const side of [-1, 1]) {
-        const edgeX = centerX + side * (halfWidth - 2.4 - (propIdx % 3) * 1.15);
-        const edgeZ = z + side * ((propIdx % 2) * 2.2);
-        // Keep Bram's camp clear
-        if (Math.hypot(edgeX - ACT1_CAMP_POS.x, edgeZ - ACT1_CAMP_POS.z) < 7.5) continue;
-        // Keep Etapa 3 stone platforms clear
-        if (ACT1_PLATFORMS.some((p) => Math.hypot(edgeX - p.x, edgeZ - p.z) < 5.8)) continue;
-        // Keep Mirador summit open around Nadia's clue & archway
-        if (Math.hypot(edgeX - ACT1_NADIA_CLUE_POS.x, edgeZ - ACT1_NADIA_CLUE_POS.z) < 8.5) continue;
-
-        const treeScale = 0.96 + (propIdx % 3) * 0.18;
-        addSolidTree(`alba_flank_tree_${propIdx}`, edgeX, edgeZ, treeScale, propIdx + 17);
-
-        if (propIdx % 2 === 0) {
-          const rx = edgeX - side * 2.8;
-          const rz = edgeZ + 3.0;
-          if (
-            Math.hypot(rx - ACT1_CAMP_POS.x, rz - ACT1_CAMP_POS.z) > 6.8 &&
-            Math.hypot(rx - ACT1_NADIA_CLUE_POS.x, rz - ACT1_NADIA_CLUE_POS.z) > 7.5
-          ) {
-            addSolidBoulder(`alba_flank_rock_${propIdx}`, rx, rz, 1.05 + (propIdx % 3) * 0.22, propIdx + 31);
-          }
-        }
-        propIdx++;
-      }
-    }
-
-    // Curated interior landmark trees & boulders inside all 5 stages (provide tactical cover, detours & solid collisions!)
-    const interiorTrees: Array<[number, number, number]> = [
-      // Etapa 1: Claro del Despertar + Western Boulder Glen + Eastern Woodland Cove
-      [-5.2, 194.0, 1.12],
-      [9.8, 184.0, 1.08],
-      [-18.5, 174.0, 1.18],
-      [-2.5, 162.0, 1.05],
-      [16.8, 149.0, 1.16],
-      [-8.5, 134.0, 1.1],
-      // Etapa 2: Campamento y Mejora
-      [-7.2, 88.0, 1.14],
-      [-5.4, 62.0, 1.12],
-      [-28.5, 86.0, 1.15],
-      // Etapa 3: Ruinas del Eco
-      [0.5, -10.0, 1.12],
-      [25.5, -42.0, 1.16],
-      [-6.5, -62.0, 1.1],
-      // Etapa 4: Cañón · Emboscada en 2 Oleadas
-      [-19.5, -120.0, 1.16],
-      [6.5, -124.0, 1.12],
-      [-18.0, -144.0, 1.18],
-      [5.5, -148.0, 1.14],
-      // Etapa 5: Ascenso al Mirador del Rastro de Nadia
-      [-10.8, -190.0, 1.15],
-      [10.8, -192.0, 1.15],
+    // Wildflower & fern accents across all 5 sectors
+    const foliageSpots: Array<[number, number]> = [
+      [-12, 16], [12, 16], [-18, -14], [18, -14],
+      [-58, -10], [-74, 10], [-100, -24], [-118, 8], [-134, -14],
+      [60, -12], [74, 14], [92, -8], [110, 12],
+      [-16, 62], [16, 62], [-30, 92], [30, 92], [0, 106],
+      [-14, -144], [14, -144],
     ];
-    interiorTrees.forEach(([tx, tz, sc], idx) => addSolidTree(`alba_int_tree_${idx}`, tx, tz, sc, idx + 81));
-
-    const interiorBoulders: Array<[number, number, number]> = [
-      // Etapa 1
-      [5.8, 194.5, 1.18],
-      [-15.5, 166.0, 1.28],
-      [12.4, 156.0, 1.22],
-      [3.6, 132.0, 1.16],
-      // Etapa 2
-      [-11.2, 74.0, 1.22],
-      [-14.5, 52.0, 1.15],
-      // Etapa 3
-      [8.5, -24.0, 1.24],
-      [14.0, -44.0, 1.18],
-      // Etapa 4
-      [-14.0, -132.0, 1.32],
-      [1.8, -134.0, 1.28],
-      // Etapa 5
-      [-8.5, -198.0, 1.2],
-      [8.5, -198.0, 1.2],
-    ];
-    interiorBoulders.forEach(([rx, rz, sc], idx) => addSolidBoulder(`alba_int_rock_${idx}`, rx, rz, sc, idx + 113));
-
-    // Golden-dawn wildflowers & ferns framing all 5 stages
-    for (let s = 0; s < 42; s++) {
-      const sz = 206 - s * 10.1;
-      const { centerX, halfWidth } = getAlbaCorridorCrossSection(sz);
-      const side = s % 2 === 0 ? -1 : 1;
-      const sx = centerX + side * Math.min(halfWidth - 2.6, 5.2 + (s % 3) * 3.4);
-      const patch = createLushFoliagePatch(this.textures, 'alba', 0.95 + (s % 3) * 0.2, s + 5);
-      patch.position.set(sx, groundHeightAt(sx, sz, 'alba'), sz);
+    foliageSpots.forEach(([fx, fz], idx) => {
+      const patch = createLushFoliagePatch(this.textures, 'alba', 0.96 + (idx % 3) * 0.18, idx + 7);
+      patch.position.set(fx, groundHeightAt(fx, fz, 'alba'), fz);
       this.albaWorld.add(patch);
-    }
+    });
 
     this.buildGrassField('alba', this.albaWorld);
   }
@@ -1053,14 +1204,15 @@ export class GameEngine {
       return { circles: this.sanctuaryCircles, boxes: this.sanctuaryBoxes };
     }
     const circles: CircleCollider[] = this.albaCircles.slice();
+    const boxes: BoxCollider[] = this.albaBoxes.slice();
     for (const d of this.destructibles) {
       if (!d.destroyed) {
         circles.push({
           id: `dest_${d.id}`,
           x: d.pos.x,
           z: d.pos.z,
-          radius: d.kind === 'crate' ? 0.68 : 0.56,
-          maxY: d.pos.y + 1.2,
+          radius: d.kind === 'cracked_rock' ? 1.18 : d.kind === 'crate' ? 0.68 : 0.56,
+          maxY: d.pos.y + (d.kind === 'cracked_rock' ? 1.85 : 1.2),
         });
       }
     }
@@ -1073,20 +1225,107 @@ export class GameEngine {
         maxY: sw.pos.y + 2.4,
       });
     }
-    return { circles, boxes: this.albaBoxes };
+    for (const blk of this.pushBlocks) {
+      boxes.push({
+        id: `push_blk_${blk.id}`,
+        minX: blk.pos.x - 1.06,
+        maxX: blk.pos.x + 1.06,
+        minZ: blk.pos.z - 1.06,
+        maxZ: blk.pos.z + 1.06,
+        topY: blk.pos.y + 2.12,
+        active: true,
+      });
+    }
+    return { circles, boxes };
   }
 
-  /** Synchronizes visual barrier sheets & solid box colliders for the 3 Act I zone gates */
-  private syncAct1ZoneGates(announceUnlock = false): void {
-    for (const gate of this.zoneGates) {
-      const shouldLock = this.act1Progress.tramo < gate.unlockTramo;
-      const wasLocked = gate.box.active !== false;
-      gate.box.active = shouldLock;
-      gate.ref.barrierWall.visible = shouldLock;
+  /** Synchronizes all 5-sector visual gates, seals, drawbridges, chests, and sockets with act1Progress */
+  private syncAct1Mechanisms(announce = false): void {
+    const p = this.act1Progress;
 
-      if (wasLocked && !shouldLock && announceUnlock) {
+    // 1. West Seal Barrier
+    if (this.westSealBox && this.westSealGateRef) {
+      const wasLocked = this.westSealBox.active !== false;
+      const shouldLock = !p.westTorchesSolved;
+      this.westSealBox.active = shouldLock;
+      this.westSealGateRef.barrierWall.visible = shouldLock;
+      if (wasLocked && !shouldLock && announce) {
         this.audio.playBrillanoCollect();
-        this.spawnParticleBurst(gate.pos, 26, 0x62f2ff, 6.8, 1.15);
+        this.spawnParticleBurst(
+          _v2.set(ACT1_WEST_SEAL_POS.x, groundHeightAt(ACT1_WEST_SEAL_POS.x, ACT1_WEST_SEAL_POS.z, 'alba') + 2, ACT1_WEST_SEAL_POS.z),
+          28,
+          0xffb848,
+          7.0,
+          1.2
+        );
+      }
+    }
+
+    // 2. West & East Runic Chests
+    if (this.westKeyChestRef) {
+      this.westKeyChestRef.lidPivot.rotation.x = p.westKeyCollected ? -1.45 : 0;
+      this.westKeyChestRef.glowMesh.visible = !p.westKeyCollected;
+    }
+    if (this.eastKeyChestRef) {
+      this.eastKeyChestRef.lidPivot.rotation.x = p.eastKeyCollected ? -1.45 : 0;
+      this.eastKeyChestRef.glowMesh.visible = !p.eastKeyCollected;
+    }
+
+    // 3. Drawbridge & Walkway mechanism indicator crystals
+    if (this.northBridgeLeverRef) {
+      this.northBridgeLeverRef.indicatorMat.color.setHex(p.bridgeLowered ? 0x5ef0ff : 0xff9a38);
+      this.northBridgeLeverRef.indicatorMat.emissive.setHex(p.bridgeLowered ? 0x16c4ff : 0xff6218);
+    }
+    if (this.eastWalkwaySwitchRef) {
+      this.eastWalkwaySwitchRef.indicatorMat.color.setHex(p.eastWalkwayLowered ? 0x5ef0ff : 0xff9a38);
+      this.eastWalkwaySwitchRef.indicatorMat.emissive.setHex(p.eastWalkwayLowered ? 0x16c4ff : 0xff6218);
+    }
+
+    // 4. North Sealed Door sockets + sliding doors
+    if (this.northSealedDoorRef && this.northDoorBox) {
+      const keys = getRunicKeyCount(p);
+      this.northSealedDoorRef.socket1Mat.color.setHex(keys >= 1 ? 0x62f2ff : 0x3b4450);
+      this.northSealedDoorRef.socket1Mat.emissive.setHex(keys >= 1 ? 0x18c4ff : 0x101820);
+      this.northSealedDoorRef.socket1Mat.emissiveIntensity = keys >= 1 ? 1.8 : 0.4;
+      this.northSealedDoorRef.socket2Mat.color.setHex(keys >= 2 ? 0x62f2ff : 0x3b4450);
+      this.northSealedDoorRef.socket2Mat.emissive.setHex(keys >= 2 ? 0x18c4ff : 0x101820);
+      this.northSealedDoorRef.socket2Mat.emissiveIntensity = keys >= 2 ? 1.8 : 0.4;
+
+      const wasLocked = this.northDoorBox.active !== false;
+      this.northDoorBox.active = !p.northDoorOpened;
+      if (wasLocked && p.northDoorOpened && announce) {
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          _v2.set(ACT1_NORTH_DOOR_POS.x, groundHeightAt(ACT1_NORTH_DOOR_POS.x, ACT1_NORTH_DOOR_POS.z, 'alba') + 3.2, ACT1_NORTH_DOOR_POS.z),
+          30,
+          0x62f2ff,
+          7.4,
+          1.25
+        );
+      }
+    }
+
+    // 5. North Inner Sanctuary Gate (locks Mirador until 2 plates + 2 crystals + guardians defeated!)
+    if (this.northInnerGateRef && this.northInnerGateBox) {
+      const unlocked = isNorthSanctuaryTrialComplete(p);
+      const wasLocked = this.northInnerGateBox.active !== false;
+      this.northInnerGateBox.active = !unlocked;
+      this.northInnerGateRef.barrierWall.visible = !unlocked;
+      if (wasLocked && unlocked && announce) {
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          _v2.set(ACT1_NORTH_INNER_GATE_POS.x, groundHeightAt(ACT1_NORTH_INNER_GATE_POS.x, ACT1_NORTH_INNER_GATE_POS.z, 'alba') + 2.4, ACT1_NORTH_INNER_GATE_POS.z),
+          32,
+          0x62f2ff,
+          7.6,
+          1.25
+        );
+        this.setSubtitle(
+          'ARANEL',
+          '¡La Sala de Prueba ha sido superada! El sello hacia el Mirador de Nadia se ha abierto.',
+          'gold',
+          5.0
+        );
       }
     }
   }
@@ -1104,11 +1343,11 @@ export class GameEngine {
       this.hemiLight.color.setHex(0xa8d6ff);
       this.hemiLight.groundColor.setHex(0x3a6232);
     } else {
-      // Golden dawn atmosphere for El Claro del Alba (Act I)
+      // Golden dawn atmosphere for El Claro del Alba (Act I 5-Sector Open Region)
       this.scene.background = new THREE.Color(0x88b8e2);
-      this.scene.fog = new THREE.FogExp2(0xe2c298, 0.0032);
+      this.scene.fog = new THREE.FogExp2(0xe2c298, 0.0024);
       this.sunLight.color.setHex(0xffda94);
-      this.sunLight.position.set(-22, 22, 20);
+      this.sunLight.position.set(-22, 24, 20);
       this.hemiLight.color.setHex(0xffeac4);
       this.hemiLight.groundColor.setHex(0x527238);
     }
@@ -1138,13 +1377,15 @@ export class GameEngine {
       this.actorGroup.remove(this.highlightedRelicMesh);
       this.highlightedRelicMesh = null;
     }
-    this.ambushSpawned = false;
+    this.eastAmbushSpawned = false;
+    this.northGuardiansSpawned = false;
+    this.westTorchTimer = 0;
     this.interactPrompt = null;
   }
 
   private spawnBrillano(x: number, z: number, variant: 'cyan' | 'gold' = 'cyan', customY?: number): void {
     const mesh = createBrillanoMesh(variant);
-    const y = customY ?? surfaceHeightAt(x, z, this.worldId, 999);
+    const y = customY ?? surfaceHeightAt(x, z, this.worldId, 999, this.getAlbaConstraints());
     mesh.position.set(x, y, z);
     this.actorGroup.add(mesh);
     this.brillanos.push({
@@ -1156,9 +1397,12 @@ export class GameEngine {
     });
   }
 
-  private spawnDestructible(kind: 'crate' | 'urn', x: number, z: number, dropCount = 3): void {
-    const mesh = createDestructibleProp(this.textures, kind);
-    const y = surfaceHeightAt(x, z, this.worldId, 999);
+  private spawnDestructible(kind: 'crate' | 'urn' | 'cracked_rock', x: number, z: number, dropCount = 3): void {
+    const mesh =
+      kind === 'cracked_rock'
+        ? createCrackedBoulder(this.textures)
+        : createDestructibleProp(this.textures, kind);
+    const y = surfaceHeightAt(x, z, this.worldId, 999, this.getAlbaConstraints());
     mesh.position.set(x, y, z);
     this.actorGroup.add(mesh);
     this.destructibles.push({
@@ -1171,9 +1415,9 @@ export class GameEngine {
     });
   }
 
-  private spawnCrystalSwitch(x: number, z: number, preActivated = false): void {
+  private spawnCrystalSwitch(key: string, x: number, z: number, preActivated = false): void {
     const ref = createCrystalSwitchPillar(this.textures);
-    const y = surfaceHeightAt(x, z, this.worldId, 999);
+    const y = surfaceHeightAt(x, z, this.worldId, 999, this.getAlbaConstraints());
     ref.group.position.set(x, y, z);
     if (preActivated) {
       ref.crystalMat.color.setHex(0x5ef0ff);
@@ -1184,6 +1428,7 @@ export class GameEngine {
     this.actorGroup.add(ref.group);
     this.crystalSwitches.push({
       id: this.nextEntityId++,
+      key,
       ref,
       pos: new THREE.Vector3(x, y, z),
       activated: preActivated,
@@ -1194,10 +1439,12 @@ export class GameEngine {
     variant: 'chaser' | 'ranged' | 'brute',
     x: number,
     z: number,
-    tag?: 'tramo1' | 'tramo3' | 'ambush' | 'chief',
-    isBoss = false
+    tag?: 'patrol' | 'east_ambush' | 'north_guardian' | 'chief',
+    isBoss = false,
+    archetype?: EnemyArchetype,
+    sector?: Act1SectorId
   ): void {
-    const rig = createGoblinRig(variant, this.textures);
+    const rig = createGoblinRig(variant, this.textures, archetype);
     if (isBoss) {
       rig.root.scale.setScalar(1.62);
     }
@@ -1205,14 +1452,19 @@ export class GameEngine {
     rig.root.position.set(x, y, z);
     this.actorGroup.add(rig.root);
 
-    const maxHp = getGoblinMaxHp(variant, this.worldId, isBoss);
+    const maxHp = archetype
+      ? getTacticalEnemyMaxHp(archetype, sector ?? 'central', isBoss)
+      : getGoblinMaxHp(variant, this.worldId, isBoss);
     this.goblins.push({
       id: this.nextEntityId++,
       variant,
+      archetype,
+      sector,
       tag,
       isBoss,
       rig,
       pos: new THREE.Vector3(x, y, z),
+      homePos: new THREE.Vector3(x, y, z),
       vel: new THREE.Vector3(),
       yaw: Math.atan2(this.playerPos.x - x, this.playerPos.z - z),
       hp: maxHp,
@@ -1223,6 +1475,19 @@ export class GameEngine {
       koTimer: 0,
       gaitPhase: Math.random() * Math.PI * 2,
     });
+  }
+
+  private spawnTacticalEnemy(
+    archetype: EnemyArchetype,
+    x: number,
+    z: number,
+    sector: Act1SectorId,
+    tag: 'patrol' | 'east_ambush' | 'north_guardian' | 'chief' = 'patrol',
+    isBoss = false
+  ): void {
+    const variant: 'chaser' | 'ranged' | 'brute' =
+      archetype === 'shield' ? 'brute' : archetype === 'lancer' ? 'ranged' : 'chaser';
+    this.spawnGoblin(variant, x, z, tag, isBoss, archetype, sector);
   }
 
   private spawnParticleBurst(
@@ -1580,8 +1845,9 @@ export class GameEngine {
     this.drevonPresent = false;
     this.drevon.root.visible = false;
     this.act1Progress = { ...DEFAULT_ACT1_PROGRESS };
-    this.announcedZones.clear();
-    this.announcedZones.add(1);
+    this.announcedSectors.clear();
+    this.announcedSectors.add('central');
+    this.lastSector = 'central';
 
     this.playerHp = this.playerMaxHp;
     this.playerPos.set(
@@ -1595,7 +1861,7 @@ export class GameEngine {
     if (this.albaBackdropGroup) {
       this.albaBackdropGroup.position.set(
         this.playerPos.x * 0.72,
-        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        getAlbaBaseElevation(this.playerPos.x, this.playerPos.z) * 0.45,
         this.playerPos.z * 0.72
       );
     }
@@ -1608,8 +1874,8 @@ export class GameEngine {
     this.emitHud();
   }
 
-  /** Direct entry into any of Act I Hour 1's 5 chained stages (?autostart=act1 | act1_tramo2..5) */
-  public startAct1Direct(targetTramo: Act1Tramo = 1): void {
+  /** Direct entry into any of Act I's 5 interconnected Zelda sectors (?autostart=act1 | act1_oeste | act1_este | act1_sur | act1_norte) */
+  public startAct1Direct(target: Act1Tramo | Act1SectorId = 'central'): void {
     this.audio.unlock();
     this.clearDynamicEntities();
     this.paused = false;
@@ -1618,127 +1884,159 @@ export class GameEngine {
     this.playerMaxHp = 100;
     this.playerHp = 100;
     this.stamina = 100;
-    this.elixirsCount = 0;
-    this.brillanosCount = targetTramo >= 2 ? 36 : 8;
+    this.elixirsCount = 1;
+
+    const sectorMap: Record<number, Act1SectorId> = {
+      1: 'central',
+      2: 'oeste',
+      3: 'este',
+      4: 'sur',
+      5: 'norte',
+    };
+    const sector: Act1SectorId = typeof target === 'number' ? sectorMap[target] ?? 'central' : target;
+    this.brillanosCount = sector === 'central' ? 18 : 48;
+
     this.act1Progress = {
-      tramo: targetTramo,
-      tramo1EnemiesDefeated: targetTramo >= 2 ? ACT1_TRAMO1_ENEMIES_TARGET : 0,
-      tramo1BrillanosCollected: targetTramo >= 2 ? ACT1_TRAMO1_BRILLANOS_TARGET : 0,
-      campVisited: targetTramo >= 3,
-      shopPurchasedInCamp: targetTramo >= 3,
-      puzzleSwitchesActivated: targetTramo >= 4 ? ACT1_PUZZLE_SWITCHES_TOTAL : 0,
-      ambushWave: targetTramo >= 5 ? 2 : 0,
-      ambushWave1Cleared: targetTramo >= 5,
-      ambushDefeated: targetTramo >= 5,
-      relicCollected: false,
-      nadiaClueFound: false,
+      ...DEFAULT_ACT1_PROGRESS,
+      southRelicsCollected: [],
+      currentSector: sector,
+      explorerTalked: sector !== 'central',
+      bridgeLowered: sector === 'norte',
+      westTorchesSolved: sector === 'norte',
+      westKeyCollected: sector === 'norte',
+      eastAmbushWave: sector === 'norte' ? 2 : 0,
+      eastAmbushCleared: sector === 'norte',
+      eastWalkwayLowered: sector === 'norte',
+      eastKeyCollected: sector === 'norte',
+      northDoorOpened: sector === 'norte',
+      tramo: sector === 'norte' ? 4 : sector === 'este' ? 3 : sector === 'oeste' ? 2 : 1,
     };
 
-    const spawnByTramo: Record<Act1Tramo, [number, number]> = {
-      1: [ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z], // Etapa 1: Claro del Despertar (z = +202)
-      2: [-18.5, 76.5], // Etapa 2: Campamento del Mercader (z = +76.5, >125m away!)
-      3: [10.0, 12.0], // Etapa 3: Ruinas del Eco y Puzle de 3 Cristales (z = +12)
-      4: [-5.0, -108.0], // Etapa 4: Cañón · Emboscada en 2 Oleadas (z = -108)
-      5: [0.0, -184.0], // Etapa 5: Ascenso al Mirador del Rastro de Nadia (z = -184)
+    const spawnBySector: Record<Act1SectorId, [number, number]> = {
+      central: [ACT1_ZONE1_SPAWN.x, ACT1_ZONE1_SPAWN.z],
+      oeste: [-60, 0],
+      este: [60, 0],
+      sur: [0, 62],
+      norte: [0, -76],
     };
-    const [sx, sz] = spawnByTramo[targetTramo];
+    const [sx, sz] = spawnBySector[sector];
     this.setupAct1Gameplay(sx, sz, true);
   }
 
+  private spawnSectorPatrol(sector: Act1SectorId): void {
+    if (sector === 'oeste') {
+      this.spawnTacticalEnemy('scout', -72, -16, 'oeste', 'patrol');
+      this.spawnTacticalEnemy('shield', -82, 10, 'oeste', 'patrol');
+      this.spawnTacticalEnemy('lancer', -100, -24, 'oeste', 'patrol');
+      this.spawnTacticalEnemy('scout', -112, 16, 'oeste', 'patrol');
+      this.spawnTacticalEnemy('shield', -120, -18, 'oeste', 'patrol');
+    } else if (sector === 'este') {
+      this.spawnTacticalEnemy('scout', 68, -6, 'este', 'patrol');
+      this.spawnTacticalEnemy('lancer', 76, 12, 'este', 'patrol');
+    } else if (sector === 'sur') {
+      this.spawnTacticalEnemy('scout', -18, 72, 'sur', 'patrol');
+      this.spawnTacticalEnemy('lancer', 20, 74, 'sur', 'patrol');
+      this.spawnTacticalEnemy('shield', -28, 92, 'sur', 'patrol');
+      this.spawnTacticalEnemy('scout', 26, 98, 'sur', 'patrol');
+      this.spawnTacticalEnemy('lancer', 0, 110, 'sur', 'patrol');
+    }
+  }
+
   private populateAct1Entities(): void {
-    this.act1BrillanosCollected = this.act1Progress.tramo1BrillanosCollected;
-    this.act1EnemiesDefeated = this.act1Progress.tramo1EnemiesDefeated;
+    const p = this.act1Progress;
+    this.act1BrillanosCollected = p.tramo1BrillanosCollected;
+    this.act1EnemiesDefeated = p.tramo1EnemiesDefeated;
 
-    // --- ETAPA 1: Despertar y Reconocimiento (z: +212 .. +118) ---
-    if (this.act1Progress.tramo === 1) {
-      // 10 scattered Brillanos along the sinuous road + western boulder glen + eastern woodland cove
-      this.spawnBrillano(-3.4, 195.0, 'cyan');
-      this.spawnBrillano(3.8, 189.0, 'gold');
-      this.spawnBrillano(-12.5, 178.0, 'gold');
-      this.spawnBrillano(-22.5, 171.5, 'cyan'); // Western boulder glen detour
-      this.spawnBrillano(-4.2, 165.0, 'gold');
-      this.spawnBrillano(8.5, 154.0, 'cyan');
-      this.spawnBrillano(18.0, 146.5, 'gold'); // Eastern woodland cove detour
-      this.spawnBrillano(1.2, 140.0, 'cyan');
-      this.spawnBrillano(-7.5, 130.0, 'gold');
-      this.spawnBrillano(-12.0, 122.0, 'cyan');
-
-      // 2 Patrols (6 duendecillos: 3 chasers, 2 ranged, 1 brute) guarding the woodland road toward Gate 1-2
-      // Patrol A (Mid-trail & western glen)
-      this.spawnGoblin('chaser', -7.2, 174.0, 'tramo1');
-      this.spawnGoblin('chaser', 2.4, 168.0, 'tramo1');
-      this.spawnGoblin('ranged', -9.8, 161.0, 'tramo1');
-      // Patrol B (Camp approach clearing)
-      this.spawnGoblin('chaser', 5.2, 139.0, 'tramo1');
-      this.spawnGoblin('ranged', -4.2, 131.5, 'tramo1');
-      this.spawnGoblin('brute', -11.8, 125.0, 'tramo1');
+    // Reset visual state of West Torches, South Relics, and North Push Blocks from act1Progress
+    for (const t of this.westTorches) {
+      t.lit = p.westTorchesSolved;
+      t.ref.flameGroup.visible = t.lit;
+      t.ref.ringMat.color.setHex(t.lit ? 0x5ef0ff : 0xff8a30);
     }
-    this.spawnDestructible('crate', -7.2, 184.0, 3);
-    this.spawnDestructible('crate', -21.0, 168.0, 4);
-    this.spawnDestructible('crate', 15.5, 143.0, 4);
-    this.spawnDestructible('crate', -6.4, 124.0, 3);
+    this.westTorchTimer = 0;
 
-    // --- ETAPA 2: Campamento y Mejora (z: +108 .. +38) ---
-    this.spawnBrillano(-16.0, 94.0, 'gold');
-    this.spawnBrillano(-13.5, 62.0, 'cyan');
-    this.spawnBrillano(-10.5, 44.0, 'gold');
-    this.spawnDestructible('crate', -15.5, 86.0, 4);
-    this.spawnDestructible('crate', -27.5, 66.0, 4);
-    this.spawnDestructible('crate', -12.0, 46.5, 4);
+    for (const rel of this.southRelics) {
+      rel.collected = p.southRelicsCollected.includes(rel.id);
+      rel.ref.relicMesh.visible = !rel.collected;
+    }
 
-    // --- ETAPA 3: Ruinas y Puzle de 3 Cristales (z: +24 .. -76) ---
-    this.spawnBrillano(18.0, -2.0, 'cyan'); // atop step_1
-    this.spawnBrillano(24.5, -13.0, 'gold'); // atop step_2
-    this.spawnBrillano(23.0, -26.5, 'gold'); // atop step_3
-    this.spawnBrillano(-9.5, -44.5, 'cyan'); // atop west_ledge
+    for (let idx = 0; idx < this.pushBlocks.length; idx++) {
+      const blk = this.pushBlocks[idx];
+      const initPos = p.northBlocksSolved ? ACT1_NORTH_PLATES[idx] : ACT1_NORTH_BLOCKS_INITIAL[idx];
+      blk.pos.set(initPos.x, groundHeightAt(initPos.x, initPos.z, 'alba'), initPos.z);
+      blk.locked = p.northBlocksSolved;
+      blk.ref.group.position.copy(blk.pos);
+      blk.ref.runeMat.color.setHex(blk.locked ? 0x62f2ff : 0xffb848);
+      blk.ref.runeMat.emissive.setHex(blk.locked ? 0x1ac4ff : 0xd87a16);
+    }
 
-    this.spawnDestructible('urn', 16.5, 6.0, 3);
-    this.spawnDestructible('urn', 24.5, -13.0, 4); // atop step_2
-    this.spawnDestructible('urn', -3.5, -31.5, 4); // atop west_step
-    this.spawnDestructible('urn', 10.0, -58.0, 5); // atop ruin_plinth
+    // --- SECTOR CENTRAL: Scattered Brillanos & Camp Crates ---
+    this.spawnBrillano(-6, 12, 'cyan');
+    this.spawnBrillano(6, 12, 'gold');
+    this.spawnBrillano(-10, -14, 'gold');
+    this.spawnBrillano(10, -14, 'cyan');
+    this.spawnDestructible('crate', -22, 10, 4);
+    this.spawnDestructible('crate', 22, -8, 4);
 
-    const switchCoords: Array<[number, number]> = [
-      [26.0, 8.0], // Crystal 1: Eastern ruin terrace (ground level)
-      [23.0, -26.5], // Crystal 2: High stepping platform #3 (climb/mantle or staff shot)
-      [-9.5, -44.5], // Crystal 3: Western elevated stone ledge across the courtyard
-    ];
-    switchCoords.forEach(([sx, sz], idx) => {
-      this.spawnCrystalSwitch(sx, sz, idx < this.act1Progress.puzzleSwitchesActivated);
+    // --- SECTOR OESTE: Arboleda Profunda (Forest Patrols + Crates + Brillanos) ---
+    this.spawnBrillano(-68, 2, 'cyan');
+    this.spawnBrillano(-90, -24, 'gold');
+    this.spawnBrillano(-106, 20, 'gold');
+    this.spawnBrillano(-122, -4, 'cyan');
+    this.spawnDestructible('crate', -74, -22, 4);
+    this.spawnDestructible('crate', -102, 26, 5);
+    this.spawnSectorPatrol('oeste');
+
+    // --- SECTOR ESTE: Cantera (Cracked Boulders hiding Brillanos + Platform Brillanos + Patrol) ---
+    this.spawnDestructible('cracked_rock', 74, -14, 6);
+    this.spawnDestructible('cracked_rock', 88, 18, 6);
+    this.spawnDestructible('cracked_rock', 102, 6, 7);
+    this.spawnDestructible('cracked_rock', 112, 14, 7);
+    this.spawnBrillano(78, 8, 'cyan');
+    this.spawnBrillano(89, 12, 'gold');
+    this.spawnBrillano(99, 2, 'gold');
+    this.spawnBrillano(104, -10, 'cyan');
+    this.spawnSectorPatrol('este');
+
+    // --- SECTOR SUR: Ruinas Bajas (Urns + Patrols guarding 3 Lost Relics) ---
+    this.spawnDestructible('urn', -14, 78, 4);
+    this.spawnDestructible('urn', 16, 82, 4);
+    this.spawnDestructible('urn', -10, 112, 5);
+    this.spawnDestructible('urn', 10, 112, 5);
+    this.spawnBrillano(-24, 78, 'gold');
+    this.spawnBrillano(24, 82, 'cyan');
+    this.spawnBrillano(0, 96, 'gold');
+    this.spawnSectorPatrol('sur');
+
+    // --- SECTOR NORTE: 2 Sanctuary Crystal Switches + Mirador Clue & Relic ---
+    ACT1_NORTH_CRYSTALS.forEach((c) => {
+      this.spawnCrystalSwitch(c.id, c.x, c.z, p.northCrystalsSolved);
     });
+    if (!p.relicCollected) this.spawnHighlightedRelic();
+    if (!p.nadiaClueFound) this.revealNadiaClue(false);
 
-    if (this.act1Progress.tramo <= 3) {
-      this.spawnGoblin('chaser', 12.5, -4.0, 'tramo3');
-      this.spawnGoblin('ranged', 19.5, -20.0, 'tramo3');
-      this.spawnGoblin('chaser', -2.0, -37.0, 'tramo3');
-      this.spawnGoblin('brute', 7.0, -53.0, 'tramo3');
+    if (p.northDoorOpened && !p.northGuardianDefeated && this.playerPos.z < -72) {
+      this.spawnNorthSanctuaryGuardians();
     }
 
-    // --- ETAPA 4: Cañón · Emboscada en 2 Oleadas (z: -92 .. -166) ---
-    if (
-      this.act1Progress.tramo === 4 &&
-      !this.act1Progress.ambushDefeated &&
-      this.playerPos.z < ACT1_AMBUSH_TRIGGER_Z
-    ) {
-      if (this.act1Progress.ambushWave1Cleared || this.act1Progress.ambushWave === 2) {
-        this.spawnAct1AmbushWave2();
-      } else {
-        this.spawnAct1AmbushWave1();
-      }
+    this.syncAct1Mechanisms(false);
+    // Immediately snap drawbridges/doors to their saved pose
+    if (this.northDrawbridgeRef) {
+      this.northDrawbridgeRef.hingeGroup.rotation.x = p.bridgeLowered ? 0 : 1.15;
     }
-
-    // --- ETAPA 5: Mirador del Rastro de Nadia (z: -178 .. -226) ---
-    if (this.act1Progress.tramo === 5 || this.act1Progress.ambushDefeated) {
-      if (!this.act1Progress.relicCollected) this.spawnHighlightedRelic();
-      if (!this.act1Progress.nadiaClueFound) this.revealNadiaClue(false);
+    if (this.eastWalkwayDeckRef) {
+      this.eastWalkwayDeckRef.deckGroup.rotation.x = p.eastWalkwayLowered ? 0 : 1.15;
     }
-
-    this.syncAct1ZoneGates(false);
+    if (this.northSealedDoorRef) {
+      this.northSealedDoorRef.leftDoor.position.x = p.northDoorOpened ? -5.8 : -2.05;
+      this.northSealedDoorRef.rightDoor.position.x = p.northDoorOpened ? 5.8 : 2.05;
+    }
   }
 
   private revealNadiaClue(announce = true): void {
     if (this.nadiaClueMesh) return;
     this.nadiaClueMesh = createNadiaClueMesh(this.textures);
-    const y = surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999);
+    const y = surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999, this.getAlbaConstraints());
     this.nadiaClueMesh.position.set(ACT1_NADIA_CLUE_POS.x, y, ACT1_NADIA_CLUE_POS.z);
     this.actorGroup.add(this.nadiaClueMesh);
 
@@ -1751,40 +2049,26 @@ export class GameEngine {
         6.8,
         1.15
       );
-      this.setSubtitle(
-        'NARRADOR',
-        'En lo alto del Mirador del Alba resplandece el rastro luminoso de Nadia...',
-        'gold',
-        4.6
-      );
     }
   }
 
-  /** Etapa 4 · Oleada 1/2: 5 duendecillos ágiles (3 perseguidores + 2 hechiceros a distancia) */
-  private spawnAct1AmbushWave1(): void {
-    if (this.ambushSpawned && this.act1Progress.ambushWave >= 1) return;
-    this.ambushSpawned = true;
+  /** Sector Este · Oleada 1/2: Fast Scouts + Dark Lancers guarding the Quarry climb */
+  private spawnEastAmbushWave1(): void {
+    if (this.eastAmbushSpawned && this.act1Progress.eastAmbushWave >= 1) return;
+    this.eastAmbushSpawned = true;
+    this.act1Progress.eastAmbushWave = 1;
     this.act1Progress.ambushWave = 1;
-    const arenaX = -8.0;
-    const arenaZ = -132.0;
-    this.spawnGoblin('chaser', arenaX - 6.5, arenaZ + 9.0, 'ambush');
-    this.spawnGoblin('chaser', arenaX + 6.5, arenaZ + 9.0, 'ambush');
-    this.spawnGoblin('chaser', arenaX, arenaZ + 3.0, 'ambush');
-    this.spawnGoblin('ranged', arenaX - 9.5, arenaZ - 4.5, 'ambush');
-    this.spawnGoblin('ranged', arenaX + 9.5, arenaZ - 4.5, 'ambush');
+
+    this.spawnTacticalEnemy('scout', 90, -10, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('scout', 94, 14, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('lancer', 102, -4, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('shield', 96, 2, 'este', 'east_ambush');
 
     this.audio.playDrevonRoar();
-    this.trauma = Math.min(1, this.trauma + 0.38);
-    this.spawnParticleBurst(
-      _v2.set(arenaX, groundHeightAt(arenaX, arenaZ, 'alba') + 1.4, arenaZ),
-      26,
-      0xff6b42,
-      6.8,
-      1.15
-    );
+    this.trauma = Math.min(1, this.trauma + 0.36);
     this.setSubtitle(
       'ARANEL',
-      '¡Emboscada en el Cañón! Oleada 1/2: ¡Duendecillos ágiles bloquean la subida al Mirador!',
+      '¡Emboscada en la Cantera (Oleada 1/2)! Cuidado con el Centinela con Escudo y el Lancero Oscuro.',
       'crimson',
       4.8
     );
@@ -1792,29 +2076,46 @@ export class GameEngine {
     this.triggerAutoSave();
   }
 
-  /** Etapa 4 · Oleada 2/2: Grupo reforzado + Centinela Korvak (enemigo pesado de 340 PS) */
-  private spawnAct1AmbushWave2(): void {
-    this.ambushSpawned = true;
+  /** Sector Este · Oleada 2/2: Reinforced Shield Sentinels & Lancers */
+  private spawnEastAmbushWave2(): void {
+    this.eastAmbushSpawned = true;
+    this.act1Progress.eastAmbushWave = 2;
     this.act1Progress.ambushWave = 2;
     this.act1Progress.ambushWave1Cleared = true;
-    const arenaX = -8.0;
-    const arenaZ = -138.0;
 
-    // Breather reward between Wave 1 and Wave 2
     this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 20);
-    this.spawnBrillanoBurst(this.playerPos.x, this.playerPos.z - 2.2, 4);
+    this.spawnBrillanoBurst(this.playerPos.x + 2, this.playerPos.z, 5);
 
-    this.spawnGoblin('chaser', arenaX - 7.0, arenaZ + 7.5, 'ambush');
-    this.spawnGoblin('chaser', arenaX + 7.0, arenaZ + 7.5, 'ambush');
-    this.spawnGoblin('ranged', arenaX - 10.5, arenaZ - 3.5, 'ambush');
-    this.spawnGoblin('brute', arenaX + 7.5, arenaZ - 1.5, 'ambush');
-    // Heavy Sentinel Mini-Boss: Centinela Korvak (340 HP)
-    this.spawnGoblin('brute', arenaX, arenaZ - 4.0, 'chief', true);
+    this.spawnTacticalEnemy('shield', 96, -12, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('shield', 100, 12, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('lancer', 108, 0, 'este', 'east_ambush');
+    this.spawnTacticalEnemy('scout', 88, 4, 'este', 'east_ambush');
+
+    this.audio.playDrevonRoar();
+    this.trauma = Math.min(1, this.trauma + 0.45);
+    this.setSubtitle(
+      'ARANEL',
+      '¡Oleada 2/2 en la Cantera! ¡Rodéalos para esquivar sus escudos y despeja el ascenso a la palanca!',
+      'crimson',
+      4.8
+    );
+    this.emitHud();
+    this.triggerAutoSave();
+  }
+
+  /** Sector Norte · Santuario de Prueba: Centinela Korvak (Shield Boss) + 2 Dark Lancers */
+  private spawnNorthSanctuaryGuardians(): void {
+    if (this.northGuardiansSpawned || this.act1Progress.northGuardianDefeated) return;
+    this.northGuardiansSpawned = true;
+
+    this.spawnTacticalEnemy('shield', 0, -104, 'norte', 'chief', true);
+    this.spawnTacticalEnemy('lancer', -14, -108, 'norte', 'north_guardian');
+    this.spawnTacticalEnemy('lancer', 14, -108, 'norte', 'north_guardian');
 
     this.audio.playDrevonRoar();
     this.trauma = Math.min(1, this.trauma + 0.52);
     this.spawnParticleBurst(
-      _v2.set(arenaX, groundHeightAt(arenaX, arenaZ, 'alba') + 1.6, arenaZ),
+      _v2.set(0, groundHeightAt(0, -104, 'alba') + 1.8, -104),
       32,
       0xff4258,
       7.4,
@@ -1822,12 +2123,11 @@ export class GameEngine {
     );
     this.setSubtitle(
       'ARANEL',
-      '¡Oleada 2/2! ¡Llega un grupo reforzado liderado por el Centinela Korvak! ¡Usa el báculo y esquiva sus golpes!',
+      '¡La Sala de Prueba despierta! ¡El Centinela Korvak y sus Lanceros custodian el sello del Mirador!',
       'crimson',
       5.2
     );
     this.emitHud();
-    this.triggerAutoSave();
   }
 
   private spawnHighlightedRelic(): void {
@@ -1838,66 +2138,28 @@ export class GameEngine {
     const ry = groundHeightAt(rx, rz, 'alba');
     this.highlightedRelicMesh.position.set(rx, ry, rz);
     this.actorGroup.add(this.highlightedRelicMesh);
-    this.spawnParticleBurst(_v2.set(rx, ry + 1.5, rz), 30, 0xffe066, 7.2, 1.2);
   }
 
   private checkAct1Progression(silent = false): void {
     if (this.worldId !== 'alba' || this.phase !== 'act1_playing') return;
-    const res = evaluateAct1Tramo(this.act1Progress);
-    if (res.advanced) {
-      this.act1Progress.tramo = res.nextTramo;
-      this.syncAct1ZoneGates(!silent);
-      if (res.nextTramo === 5) {
-        if (!this.act1Progress.relicCollected) this.spawnHighlightedRelic();
-        if (!this.act1Progress.nadiaClueFound) this.revealNadiaClue(false);
-      }
-      if (!silent) {
-        if (res.nextTramo === 2) {
-          this.setSubtitle(
-            'ARANEL',
-            '¡El sello hacia la Etapa 2 se ha abierto! Seguiré el sendero al norte hasta el Campamento del Mercader.',
-            'crimson',
-            4.8
-          );
-        } else if (res.nextTramo === 3) {
-          this.setSubtitle(
-            'BRAM',
-            '¡Excelente elección, Aranel! El paso hacia la Etapa 3 (Ruinas del Eco) ya está abierto. Activa allí los 3 Cristales.',
-            'emerald',
-            5.0
-          );
-        } else if (res.nextTramo === 4) {
-          this.spawnBrillanoBurst(this.playerPos.x, this.playerPos.z - 2.0, 5);
-          this.setSubtitle(
-            'NARRADOR',
-            'Los 3 Cristales del Eco resuenan al unísono... ¡El sello del Cañón (Etapa 4) se ha abierto!',
-            'cyan',
-            5.0
-          );
-        } else if (res.nextTramo === 5) {
-          this.setSubtitle(
-            'ARANEL',
-            '¡Las 2 oleadas y el Centinela Korvak han caído! El sello carmesí del Mirador (Etapa 5) se abre ante mí.',
-            'gold',
-            5.2
-          );
-        }
-      }
-      this.triggerAutoSave();
-      this.emitHud();
-    }
+    const res = evaluateAct1RegionProgress(this.act1Progress);
+    this.act1Progress.tramo = res.nextTramo;
+    this.syncAct1Mechanisms(!silent);
 
-    if (res.hour1Complete) {
+    if (res.regionComplete) {
       this.phase = 'act1_complete';
       document.body.dataset.state = 'gameover';
       document.exitPointerLock?.();
       this.audio.playBrillanoCollect();
       this.setSubtitle(
         'ARANEL',
-        '¡He hallado el rastro de Nadia en el Mirador del Alba! Mi progreso está guardado: el camino a las Mazmorras de Piedra Viva espera.',
+        '¡He superado el Santuario y hallado el rastro de Nadia en el Mirador del Alba! El camino a las Mazmorras de Piedra Viva espera.',
         'gold',
         5.4
       );
+      this.triggerAutoSave();
+      this.emitHud();
+    } else if (!silent) {
       this.triggerAutoSave();
       this.emitHud();
     }
@@ -1917,20 +2179,28 @@ export class GameEngine {
     this.drevon.root.visible = false;
     this.blackFadeOpacity = 0;
     this.narrativeOverlayText = '';
-    this.playerPos.set(spawnX, surfaceHeightAt(spawnX, spawnZ, 'alba', 999), spawnZ);
+    this.playerPos.set(
+      spawnX,
+      surfaceHeightAt(spawnX, spawnZ, 'alba', 999, this.getAlbaConstraints()),
+      spawnZ
+    );
     this.playerYaw = Math.PI;
     this.prevPlayerYaw = Math.PI;
     this.camYaw = 0;
-    this.camPitch = 0.26;
+    this.camPitch = 0.28;
     this.aranel.bodyGroup.rotation.set(0, 0, 0);
     this.aranel.bodyGroup.position.set(0, 0, 0);
-    this.announcedZones.clear();
-    this.announcedZones.add(getAct1ZoneAtZ(spawnZ));
+
+    const startSector = getAct1SectorAt(spawnX, spawnZ);
+    this.act1Progress.currentSector = startSector;
+    this.lastSector = startSector;
+    this.announcedSectors.clear();
+    this.announcedSectors.add(startSector);
 
     if (this.albaBackdropGroup) {
       this.albaBackdropGroup.position.set(
         this.playerPos.x * 0.72,
-        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        getAlbaBaseElevation(this.playerPos.x, this.playerPos.z) * 0.45,
         this.playerPos.z * 0.72
       );
     }
@@ -1938,7 +2208,7 @@ export class GameEngine {
     if (this.brillanos.length === 0 && this.goblins.length === 0 && this.crystalSwitches.length === 0) {
       this.populateAct1Entities();
     } else {
-      this.syncAct1ZoneGates(false);
+      this.syncAct1Mechanisms(false);
     }
 
     // Immediate snap of camera & actors so first frame is clean
@@ -1956,34 +2226,41 @@ export class GameEngine {
     this.camera.lookAt(this.camCurrentLook);
     this.renderer.render(this.scene, this.camera);
 
-    if (fromLoadOrDirect || this.act1Progress.tramo === 1) {
-      if (this.act1Progress.tramo === 1) {
+    if (fromLoadOrDirect) {
+      if (startSector === 'central') {
         this.setSubtitle(
           'ARANEL',
-          'Nadia... Drevon se la llevó hacia el norte. Recorreré el Claro del Despertar, venceré a las patrullas y reuniré los Brillanos caídos.',
+          'Nadia... Drevon se la llevó hacia el norte. Hablaré con Bram y con el Explorador Herido en el Campamento para trazar el camino.',
           'crimson',
-          4.8
+          5.0
         );
-      } else if (this.act1Progress.tramo === 2) {
+      } else if (startSector === 'oeste') {
         this.setSubtitle(
-          'BRAM',
-          '¡Bienvenido a la Etapa 2: Campamento del Mercader! Habla conmigo para invertir tus Brillanos en mejoras y abrir el paso a las Ruinas.',
+          'ARANEL',
+          'Arboleda Profunda (Oeste). Debo encender las 3 antorchas rúnicas antes de que se apague el temporizador para liberar la Llave Rúnica 1.',
+          'gold',
+          5.0
+        );
+      } else if (startSector === 'este') {
+        this.setSubtitle(
+          'ARANEL',
+          'Cantera y Plataformas (Este). Subiré por las plataformas de piedra, romperé las rocas agrietadas y bajaré la pasarela hacia la Llave Rúnica 2.',
+          'cyan',
+          5.0
+        );
+      } else if (startSector === 'sur') {
+        this.setSubtitle(
+          'ARANEL',
+          'Ruinas Bajas (Sur). Aquí yacen las 3 Reliquias Perdidas que busca el Explorador Herido.',
           'emerald',
           4.8
         );
-      } else if (this.act1Progress.tramo === 3) {
+      } else if (startSector === 'norte') {
         this.setSubtitle(
           'ARANEL',
-          'Etapa 3: Ruinas del Eco. Debo escalar las plataformas y activar los 3 Cristales del Eco repartidos por la zona.',
-          'crimson',
-          4.8
-        );
-      } else if (this.act1Progress.tramo === 5) {
-        this.setSubtitle(
-          'ARANEL',
-          'Etapa 5: El Mirador del Alba está frente a mí. Subiré hasta la cima para inspeccionar el rastro luminoso de Nadia.',
+          'Santuario de Prueba (Norte). Empuja los 2 bloques rúnicos sobre sus placas, activa los 2 cristales y vence a los guardianes.',
           'gold',
-          4.8
+          5.0
         );
       }
     }
@@ -2079,17 +2356,147 @@ export class GameEngine {
 
   public interactWithWorld(): void {
     if (this.phase !== 'act1_playing' || !this.interactPrompt) return;
+    const p = this.act1Progress;
+
     if (this.interactPrompt.id === 'camp_merchant') {
-      this.act1Progress.campVisited = true;
+      p.campVisited = true;
       this.audio.playUiConfirm();
       this.setSubtitle(
         'BRAM',
-        '¡Bienvenido al Campamento del Alba! Vi a Drevon volar al norte con Nadia. Gasta tus Brillanos aquí para prepararte.',
+        '¡Bienvenido al Campamento del Alba! Equipa mejoras con tus Brillanos antes de explorar el Oeste, Este, Sur o Norte.',
         'emerald',
         4.6
       );
       this.triggerAutoSave();
       this.onRequestOpenShop?.();
+    } else if (this.interactPrompt.id === 'camp_explorer') {
+      this.audio.playUiConfirm();
+      const firstTalk = !p.explorerTalked;
+      p.explorerTalked = true;
+      if (p.southRelicsCollected.length >= ACT1_SOUTH_RELICS_TOTAL && !p.southQuestCompleted) {
+        p.southQuestCompleted = true;
+        this.brillanosCount += 120;
+        this.elixirsCount += 1;
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          this.playerPos.clone().add(new THREE.Vector3(0, 1.3, 0)),
+          28,
+          0x4cf4b4,
+          6.8,
+          1.15
+        );
+        this.setSubtitle(
+          'EXPLORADOR',
+          '¡Increíble, recuperaste las 3 Reliquias Perdidas de las Ruinas Bajas! Toma 120 Brillanos y 1 Elixir del Alba.',
+          'emerald',
+          5.6
+        );
+      } else if (firstTalk) {
+        this.setSubtitle(
+          'EXPLORADOR',
+          'Aranel... el puente norte está levantado y la Puerta Sellada exige 2 Llaves Rúnicas (en la Arboleda Oeste y la Cantera Este). Además, si recuperas mis 3 Reliquias en las Ruinas del Sur, te recompensaré bien.',
+          'emerald',
+          6.5
+        );
+      } else {
+        const keys = getRunicKeyCount(p);
+        const rels = p.southRelicsCollected.length;
+        this.setSubtitle(
+          'EXPLORADOR',
+          `Llevas ${keys}/2 Llaves Rúnicas y ${rels}/3 Reliquias del Sur. Activa la manivela al norte del campamento para bajar el puente cuando estés listo.`,
+          'emerald',
+          5.2
+        );
+      }
+      this.checkAct1Progression(false);
+    } else if (this.interactPrompt.id === 'bridge_mechanism') {
+      if (!p.bridgeLowered) {
+        p.bridgeLowered = true;
+        this.audio.playBrillanoCollect();
+        this.trauma = Math.min(1, this.trauma + 0.34);
+        this.setSubtitle(
+          'NARRADOR',
+          '¡El mecanismo rúnico gira con estruendo! El Puente Levadizo del Norte desciende sobre el abismo.',
+          'cyan',
+          4.8
+        );
+        this.checkAct1Progression(false);
+      }
+    } else if (this.interactPrompt.id === 'west_key_chest') {
+      if (!p.westKeyCollected && p.westTorchesSolved) {
+        p.westKeyCollected = true;
+        this.brillanosCount += 35;
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          _v2.set(ACT1_WEST_KEY_CHEST_POS.x, groundHeightAt(ACT1_WEST_KEY_CHEST_POS.x, ACT1_WEST_KEY_CHEST_POS.z, 'alba') + 1.4, ACT1_WEST_KEY_CHEST_POS.z),
+          32,
+          0x62f2ff,
+          6.8,
+          1.18
+        );
+        const keys = getRunicKeyCount(p);
+        this.setSubtitle(
+          'ARANEL',
+          `¡Llave Rúnica de la Arboleda obtenida (${keys}/2) y +35 Brillanos!`,
+          'gold',
+          4.8
+        );
+        this.checkAct1Progression(false);
+      }
+    } else if (this.interactPrompt.id === 'east_walkway_switch') {
+      if (!p.eastWalkwayLowered) {
+        p.eastWalkwayLowered = true;
+        this.audio.playBrillanoCollect();
+        this.trauma = Math.min(1, this.trauma + 0.32);
+        this.setSubtitle(
+          'NARRADOR',
+          '¡La pasarela colgante de la Cantera desciende! Ya puedes cruzar hacia el cofre de la Llave Rúnica 2.',
+          'cyan',
+          4.6
+        );
+        this.checkAct1Progression(false);
+      }
+    } else if (this.interactPrompt.id === 'east_key_chest') {
+      if (!p.eastKeyCollected) {
+        p.eastKeyCollected = true;
+        this.brillanosCount += 35;
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          _v2.set(ACT1_EAST_KEY_CHEST_POS.x, surfaceHeightAt(ACT1_EAST_KEY_CHEST_POS.x, ACT1_EAST_KEY_CHEST_POS.z, 'alba', 999, this.getAlbaConstraints()) + 1.4, ACT1_EAST_KEY_CHEST_POS.z),
+          32,
+          0x62f2ff,
+          6.8,
+          1.18
+        );
+        const keys = getRunicKeyCount(p);
+        this.setSubtitle(
+          'ARANEL',
+          `¡Llave Rúnica de la Cantera obtenida (${keys}/2) y +35 Brillanos!`,
+          'gold',
+          4.8
+        );
+        this.checkAct1Progression(false);
+      }
+    } else if (this.interactPrompt.id === 'north_sealed_door') {
+      if (canOpenNorthSealedDoor(p)) {
+        p.northDoorOpened = true;
+        this.trauma = Math.min(1, this.trauma + 0.44);
+        this.setSubtitle(
+          'NARRADOR',
+          'Las 2 Llaves Rúnicas encajan en el dintel... ¡La Puerta Sellada se abre hacia el Santuario de Prueba!',
+          'gold',
+          5.2
+        );
+        this.checkAct1Progression(false);
+      } else {
+        const keys = getRunicKeyCount(p);
+        this.setSubtitle(
+          'ARANEL',
+          `La Puerta Sellada requiere 2 Llaves Rúnicas (${keys}/2). Explora la Arboleda Oeste y la Cantera Este para conseguirlas.`,
+          'cyan',
+          4.6
+        );
+      }
     } else if (this.interactPrompt.id === 'nadia_clue') {
       this.inspectNadiaClue();
     }
@@ -2097,7 +2504,7 @@ export class GameEngine {
 
   private inspectNadiaClue(): void {
     if (this.act1Progress.nadiaClueFound) return;
-    if (this.act1Progress.tramo < 5 || !this.act1Progress.ambushDefeated) return;
+    if (!isNorthSanctuaryTrialComplete(this.act1Progress)) return;
     this.act1Progress.nadiaClueFound = true;
     if (this.nadiaClueMesh) {
       this.actorGroup.remove(this.nadiaClueMesh);
@@ -2107,7 +2514,7 @@ export class GameEngine {
     this.spawnParticleBurst(
       _v2.set(
         ACT1_NADIA_CLUE_POS.x,
-        surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999) + 1.0,
+        surfaceHeightAt(ACT1_NADIA_CLUE_POS.x, ACT1_NADIA_CLUE_POS.z, 'alba', 999, this.getAlbaConstraints()) + 1.0,
         ACT1_NADIA_CLUE_POS.z
       ),
       26,
@@ -2202,7 +2609,7 @@ export class GameEngine {
       0.95
     );
 
-    if (this.worldId === 'alba' && this.phase === 'act1_playing' && this.act1Progress.tramo >= 2) {
+    if (this.worldId === 'alba' && this.phase === 'act1_playing') {
       this.act1Progress.campVisited = true;
       this.act1Progress.shopPurchasedInCamp = true;
       this.checkAct1Progression(false);
@@ -2223,7 +2630,8 @@ export class GameEngine {
       this.phase === 'act1_wakeup' ||
       this.phase === 'act1_playing' ||
       this.phase === 'act1_complete';
-    const tramoMeta = ACT1_TRAMO_META[this.act1Progress.tramo];
+    const sectorShort = ACT1_SECTOR_SHORT[this.act1Progress.currentSector ?? 'central'];
+    const keys = getRunicKeyCount(this.act1Progress);
     return {
       version: 1,
       savedAt: new Date().toISOString(),
@@ -2231,7 +2639,7 @@ export class GameEngine {
       worldId: isAct1 ? 'alba' : 'sanctuary',
       actNumber: isAct1 ? 1 : 0,
       actTitle: isAct1
-        ? `Acto I · Etapa ${this.act1Progress.tramo}/${ACT1_TOTAL_STAGES} (${tramoMeta.shortTitle})`
+        ? `Acto I · ${sectorShort} (${keys}/2 Llaves)`
         : `Prólogo · Fase ${this.drevonPhase}/4`,
       brillanos: this.brillanosCount,
       elixirs: this.elixirsCount,
@@ -2241,7 +2649,10 @@ export class GameEngine {
       playerPos: { x: Number(this.playerPos.x.toFixed(2)), z: Number(this.playerPos.z.toFixed(2)) },
       upgrades: { ...this.upgrades },
       drevonPhase: this.drevonPhase,
-      act1Progress: { ...this.act1Progress },
+      act1Progress: {
+        ...this.act1Progress,
+        southRelicsCollected: [...this.act1Progress.southRelicsCollected],
+      },
       settings: { ...this.settings },
     };
   }
@@ -2325,19 +2736,24 @@ export class GameEngine {
     const dmg = computeAttackDamage('special', 3, false, this.upgrades);
     for (const g of this.goblins) {
       if (g.state === 'ko') continue;
-      if (g.pos.distanceTo(this.playerPos) <= 4.4) {
-        this.damageGoblin(g, dmg, true);
+      if (g.pos.distanceTo(this.playerPos) <= 4.6) {
+        this.damageGoblin(g, dmg, true, 'special', this.playerPos);
       }
     }
     if (this.phase === 'act1_playing') {
       for (const d of this.destructibles) {
-        if (!d.destroyed && Math.hypot(d.pos.x - this.playerPos.x, d.pos.z - this.playerPos.z) <= 4.4) {
+        if (!d.destroyed && Math.hypot(d.pos.x - this.playerPos.x, d.pos.z - this.playerPos.z) <= 4.5) {
           this.hitDestructible(d);
         }
       }
       for (const sw of this.crystalSwitches) {
         if (!sw.activated && Math.hypot(sw.pos.x - this.playerPos.x, sw.pos.z - this.playerPos.z) <= 4.6) {
           this.activateCrystalSwitch(sw);
+        }
+      }
+      for (const t of this.westTorches) {
+        if (!t.lit && Math.hypot(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z) <= 4.6) {
+          this.lightWestTorch(t.id);
         }
       }
     }
@@ -2397,23 +2813,62 @@ export class GameEngine {
     this.spawnBrillanoBurst(d.pos.x, d.pos.z, d.dropCount);
   }
 
-  private activateCrystalSwitch(sw: CrystalSwitchEntity): void {
-    if (sw.activated) return;
-    // Hard progression guard: Echo Crystals cannot be activated prematurely before Etapa 3
-    if (this.act1Progress.tramo < 3) {
+  private lightWestTorch(torchId: string): void {
+    if (this.act1Progress.westTorchesSolved) return;
+    const currentLit = this.westTorches.filter((t) => t.lit).map((t) => t.id);
+    const res = advanceWestTorchPuzzle(
+      { litIds: currentLit, remaining: this.westTorchTimer, solved: this.act1Progress.westTorchesSolved },
+      0,
+      torchId
+    );
+    this.westTorchTimer = res.next.remaining;
+    for (const t of this.westTorches) {
+      t.lit = res.next.litIds.includes(t.id);
+      t.ref.flameGroup.visible = t.lit;
+      t.ref.ringMat.color.setHex(res.next.solved ? 0x5ef0ff : t.lit ? 0xffd652 : 0xff8a30);
+    }
+
+    const hitTorch = this.westTorches.find((t) => t.id === torchId);
+    if (hitTorch) {
+      this.audio.playBrillanoCollect();
+      this.spawnParticleBurst(
+        _v2.set(hitTorch.pos.x, hitTorch.pos.y + 1.9, hitTorch.pos.z),
+        20,
+        0xffa838,
+        5.5,
+        0.95
+      );
+    }
+
+    if (res.next.solved) {
+      this.act1Progress.westTorchesSolved = true;
+      this.westTorchTimer = 0;
       this.setSubtitle(
         'NARRADOR',
-        'Debes completar la Etapa 2 en el Campamento antes de activar los Cristales del Eco.',
+        '¡Las 3 Antorchas Rúnicas arden a la vez! El sello interior de la Arboleda se rompe revelando el Cofre de la Llave Rúnica 1.',
         'gold',
-        3.2
+        5.2
       );
-      return;
+      this.checkAct1Progression(false);
+    } else {
+      const rem = 3 - res.next.litIds.length;
+      this.setSubtitle(
+        'ARANEL',
+        `¡Antorcha encendida (${res.next.litIds.length}/3)! Enciende las ${rem} restantes antes de que se agoten los ${Math.ceil(res.next.remaining)}s.`,
+        'gold',
+        3.5
+      );
+      this.emitHud();
     }
+  }
+
+  private activateCrystalSwitch(sw: CrystalSwitchEntity): void {
+    if (sw.activated) return;
     sw.activated = true;
     const mat = sw.ref.crystalMesh.material as THREE.MeshStandardMaterial;
     mat.color.setHex(0x62f2ff);
     mat.emissive.setHex(0x28c8e8);
-    mat.emissiveIntensity = 1.15;
+    mat.emissiveIntensity = 1.45;
     const rMat = sw.ref.ringMesh.material as THREE.MeshBasicMaterial;
     rMat.color.setHex(0x62f2ff);
     rMat.opacity = 0.92;
@@ -2430,32 +2885,75 @@ export class GameEngine {
     this.spawnBrillanoBurst(sw.pos.x, sw.pos.z, 3);
 
     const activatedCount = this.crystalSwitches.filter((c) => c.activated).length;
-    this.act1Progress.puzzleSwitchesActivated = Math.max(
-      this.act1Progress.puzzleSwitchesActivated,
-      activatedCount
-    );
-
-    if (this.act1Progress.puzzleSwitchesActivated >= ACT1_PUZZLE_SWITCHES_TOTAL) {
-      this.checkAct1Progression(false);
-    } else {
-      const remaining = ACT1_PUZZLE_SWITCHES_TOTAL - this.act1Progress.puzzleSwitchesActivated;
+    this.act1Progress.puzzleSwitchesActivated = activatedCount;
+    if (activatedCount >= ACT1_NORTH_CRYSTALS.length) {
+      this.act1Progress.northCrystalsSolved = true;
       this.setSubtitle(
         'ARANEL',
-        `¡Cristal del Eco activado (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL})! Faltan ${remaining} para abrir el sello del Cañón.`,
+        '¡Ambos Cristales del Santuario activados (2/2)! Asegúrate de colocar los 2 bloques en las placas y vencer a los guardianes.',
+        'cyan',
+        4.4
+      );
+    } else {
+      this.setSubtitle(
+        'ARANEL',
+        `¡Cristal del Santuario activado (${activatedCount}/2)! Activa el cristal opuesto.`,
         'cyan',
         3.6
       );
     }
-
-    this.emitHud();
-    this.triggerAutoSave();
+    this.checkAct1Progression(false);
   }
 
-  private damageGoblin(g: GoblinEntity, damage: number, heavy: boolean): void {
+  private damageGoblin(
+    g: GoblinEntity,
+    damage: number,
+    heavy: boolean,
+    source: 'sword' | 'staff' | 'special' = 'sword',
+    attackerPos: THREE.Vector3 = this.playerPos
+  ): void {
     if (g.state === 'ko') return;
+
+    // Classic Zelda Shielded Sentinel frontal deflection rule!
+    if (g.archetype === 'shield') {
+      const shieldCheck = isAttackBlockedByShield(
+        attackerPos.x,
+        attackerPos.z,
+        g.pos.x,
+        g.pos.z,
+        g.yaw,
+        g.state,
+        source
+      );
+      if (shieldCheck.blocked) {
+        this.audio.playSwordSlash(2);
+        this.spawnParticleBurst(
+          _v2.set(g.pos.x + Math.sin(g.yaw) * 0.65, g.pos.y + 1.15, g.pos.z + Math.cos(g.yaw) * 0.65),
+          12,
+          0xfff0a8,
+          5.8,
+          0.75
+        );
+        if (!this.shieldDeflectHintShown) {
+          this.shieldDeflectHintShown = true;
+          this.setSubtitle(
+            'ARANEL',
+            '¡Su escudo de hierro bloquea ataques frontales! Rodéalo por el flanco, espera tras su golpe o rompe su guardia con el Ataque Especial.',
+            'gold',
+            4.8
+          );
+        }
+        return;
+      }
+      if (shieldCheck.guardBroken) {
+        g.state = 'recover';
+        g.stateTimer = 1.65;
+      }
+    }
+
     g.hp -= damage;
     g.hitFlash = 0.08;
-    const pushDir = _v1.copy(g.pos).sub(this.playerPos);
+    const pushDir = _v1.copy(g.pos).sub(attackerPos);
     pushDir.y = 0;
     if (pushDir.lengthSq() > 0.001) pushDir.normalize();
     g.vel.addScaledVector(pushDir, heavy ? 7.5 : 4.2);
@@ -2475,34 +2973,53 @@ export class GameEngine {
       g.state = 'ko';
       g.koTimer = 0.48;
       g.rig.telegraphRing.visible = false;
+      if (g.rig.telegraphLine) g.rig.telegraphLine.visible = false;
       this.defeatedEnemies++;
-      // Every defeated enemy drops Brillano coins scaled by archetype (or huge burst for Centinela Korvak!)
-      const dropCount = g.isBoss ? 14 : getEnemyBrillanoDropCount(g.variant);
+      const dropCount = g.archetype
+        ? getTacticalEnemyBrillanoDrop(g.archetype, Boolean(g.isBoss))
+        : g.isBoss
+        ? 14
+        : getEnemyBrillanoDropCount(g.variant);
       this.spawnBrillanoBurst(g.pos.x, g.pos.z, dropCount);
 
       if (this.phase === 'act1_playing') {
         this.act1EnemiesDefeated++;
-        if (g.tag === 'tramo1') {
-          this.act1Progress.tramo1EnemiesDefeated++;
-          this.checkAct1Progression(false);
-        } else if (g.tag === 'ambush' || g.tag === 'chief') {
-          const ambushLeft = this.goblins.filter(
-            (other) => other.state !== 'ko' && (other.tag === 'ambush' || other.tag === 'chief')
+        this.act1Progress.tramo1EnemiesDefeated++;
+        if (g.tag === 'east_ambush') {
+          const eastLeft = this.goblins.filter(
+            (other) => other.state !== 'ko' && other.tag === 'east_ambush'
           ).length;
-          if (ambushLeft === 0) {
-            if (this.act1Progress.ambushWave === 1 && !this.act1Progress.ambushWave1Cleared) {
-              // Wave 1 cleared -> trigger Wave 2 reinforced group + Centinela Korvak!
-              this.spawnAct1AmbushWave2();
-            } else if (!this.act1Progress.ambushDefeated) {
-              // Wave 2 cleared -> unlock crimson Gate 4-5 & advance to Etapa 5 (Mirador del Rastro de Nadia)!
-              this.act1Progress.ambushWave1Cleared = true;
-              this.act1Progress.ambushDefeated = true;
+          if (eastLeft === 0) {
+            if (this.act1Progress.eastAmbushWave === 1) {
+              this.spawnEastAmbushWave2();
+            } else if (!this.act1Progress.eastAmbushCleared) {
+              this.act1Progress.eastAmbushCleared = true;
+              this.setSubtitle(
+                'ARANEL',
+                '¡Emboscada de la Cantera superada! Ahora escala las plataformas superiores y activa la manivela de la pasarela.',
+                'gold',
+                4.8
+              );
               this.checkAct1Progression(false);
             }
           }
+        } else if (g.tag === 'north_guardian' || g.tag === 'chief') {
+          const guardLeft = this.goblins.filter(
+            (other) => other.state !== 'ko' && (other.tag === 'north_guardian' || other.tag === 'chief')
+          ).length;
+          if (guardLeft === 0 && !this.act1Progress.northGuardianDefeated) {
+            this.act1Progress.northGuardianDefeated = true;
+            this.act1Progress.ambushDefeated = true;
+            this.setSubtitle(
+              'ARANEL',
+              '¡El Centinela Korvak y los Guardianes del Santuario han caído! Completa las placas y cristales para abrir el paso al Mirador.',
+              'gold',
+              5.0
+            );
+            this.checkAct1Progression(false);
+          }
         }
       } else if (this.phase === 'prologue_battle' && this.drevonShieldActive) {
-        // Check if this was the final enemy in the current wave -> SHATTER DREVON'S ARCANE SHIELD!
         if (this.getAliveGoblinCount() === 0) {
           this.drevonShieldActive = false;
           this.drevon.shieldDome.visible = false;
@@ -2747,61 +3264,108 @@ export class GameEngine {
     }
   }
 
-  /** Animates Act I landmarks (Bram's camp, 3 Crystal Switches, 4 Barrier Gates, Nadia's clue, Reliquia del Alba) & prompts */
+  /** Animates & updates Act I's 5-Sector Open Zelda World (drawbridges, timed torches, push blocks, relics, prompts, sector respawn) */
   private updateAct1World(dt: number, time: number): void {
-    // 0. Keep distant alpine horizon & sky dome smoothly centered around the player along the ~440m ascending valley
+    const p = this.act1Progress;
+
+    // 0. Keep distant alpine horizon & sky dome centered gently around the player
     if (this.albaBackdropGroup) {
       this.albaBackdropGroup.position.set(
         this.playerPos.x * 0.72,
-        getAlbaBaseElevation(this.playerPos.z) * 0.45,
+        getAlbaBaseElevation(this.playerPos.x, this.playerPos.z) * 0.45,
         this.playerPos.z * 0.72
       );
     }
 
-    // Animate locked zone gate seal crystals
-    for (const gate of this.zoneGates) {
-      if (gate.ref.barrierWall.visible) {
-        gate.ref.sealCrystal.rotation.y += dt * 2.2;
-        gate.ref.sealCrystal.position.y = 2.35 + Math.sin(time * 3.0) * 0.12;
+    // 1. Track sector transitions, announcements, and patrol respawning when revisiting far sectors!
+    const currentSector = getAct1SectorAt(this.playerPos.x, this.playerPos.z);
+    if (currentSector !== this.lastSector) {
+      this.lastSector = currentSector;
+      p.currentSector = currentSector;
+
+      // Respawn non-boss patrols in cleared outer sectors if player returns after exploring elsewhere
+      if (currentSector === 'oeste' || currentSector === 'sur') {
+        const aliveInSector = this.goblins.filter(
+          (g) => g.state !== 'ko' && g.sector === currentSector && g.tag === 'patrol'
+        ).length;
+        if (aliveInSector === 0) {
+          this.spawnSectorPatrol(currentSector);
+        }
       }
+
+      if (!this.announcedSectors.has(currentSector)) {
+        this.announcedSectors.add(currentSector);
+        if (currentSector === 'oeste') {
+          this.setSubtitle(
+            'ARANEL',
+            'Arboleda Profunda (Oeste). Enciende las 3 antorchas rúnicas antes de que se apague el temporizador para abrir el cofre de la Llave 1.',
+            'gold',
+            5.0
+          );
+        } else if (currentSector === 'este') {
+          this.setSubtitle(
+            'ARANEL',
+            'Cantera y Plataformas (Este). Sube por las plataformas, rompe rocas agrietadas y activa la pasarela hacia la Llave 2.',
+            'cyan',
+            5.0
+          );
+        } else if (currentSector === 'sur') {
+          this.setSubtitle(
+            'ARANEL',
+            'Ruinas Bajas (Sur). Busca las 3 Reliquias Perdidas del Explorador entre las columnas derrumbadas.',
+            'emerald',
+            4.8
+          );
+        } else if (currentSector === 'norte') {
+          this.setSubtitle(
+            'ARANEL',
+            'Sector Norte. Tras el Puente Levadizo se alza la Puerta Sellada del Santuario de Prueba.',
+            'gold',
+            4.8
+          );
+        }
+      }
+      this.emitHud();
     }
 
-    // Announce entering each physical stage once when crossing its threshold
-    const currentZone = getAct1ZoneAtZ(this.playerPos.z);
-    if (!this.announcedZones.has(currentZone)) {
-      this.announcedZones.add(currentZone);
-      if (currentZone === 2) {
-        this.setSubtitle(
-          'BRAM',
-          '¡Has llegado a la Etapa 2: Campamento del Mercader! Acércate a mi puesto para invertir tus Brillanos.',
-          'emerald',
-          4.6
-        );
-      } else if (currentZone === 3) {
-        this.setSubtitle(
-          'ARANEL',
-          'Etapa 3: Ruinas del Eco. Debo escalar las plataformas y activar los 3 Cristales del Eco.',
-          'cyan',
-          4.6
-        );
-      } else if (currentZone === 4) {
-        this.setSubtitle(
-          'ARANEL',
-          'Etapa 4: El Cañón del Alba. Algo acecha entre las rocas... ¡debo estar preparado para combatir!',
-          'crimson',
-          4.6
-        );
-      } else if (currentZone === 5) {
-        this.setSubtitle(
-          'ARANEL',
-          'Etapa 5: Ascenso al Mirador del Alba. ¡Arriba resplandece el rastro de Nadia ante el Arco del Norte!',
-          'gold',
-          4.8
-        );
-      }
+    // 2. Smoothly animate hinged Drawbridges & Sliding Sealed Door
+    if (this.northDrawbridgeRef) {
+      const targetRot = p.bridgeLowered ? 0 : 1.15;
+      this.northDrawbridgeRef.hingeGroup.rotation.x = THREE.MathUtils.lerp(
+        this.northDrawbridgeRef.hingeGroup.rotation.x,
+        targetRot,
+        1 - Math.exp(-3.4 * dt)
+      );
+    }
+    if (this.eastWalkwayDeckRef) {
+      const targetRot = p.eastWalkwayLowered ? 0 : 1.15;
+      this.eastWalkwayDeckRef.deckGroup.rotation.x = THREE.MathUtils.lerp(
+        this.eastWalkwayDeckRef.deckGroup.rotation.x,
+        targetRot,
+        1 - Math.exp(-3.6 * dt)
+      );
+    }
+    if (this.northBridgeLeverRef && p.bridgeLowered) {
+      this.northBridgeLeverRef.wheelMesh.rotation.z += dt * 1.4;
+    }
+    if (this.eastWalkwaySwitchRef && p.eastWalkwayLowered) {
+      this.eastWalkwaySwitchRef.wheelMesh.rotation.z += dt * 1.4;
+    }
+    if (this.northSealedDoorRef) {
+      const targetX = p.northDoorOpened ? 5.8 : 2.05;
+      this.northSealedDoorRef.leftDoor.position.x = THREE.MathUtils.lerp(
+        this.northSealedDoorRef.leftDoor.position.x,
+        -targetX,
+        1 - Math.exp(-3.2 * dt)
+      );
+      this.northSealedDoorRef.rightDoor.position.x = THREE.MathUtils.lerp(
+        this.northSealedDoorRef.rightDoor.position.x,
+        targetX,
+        1 - Math.exp(-3.2 * dt)
+      );
     }
 
-    // 1. Animate Bram's Campamento campfire & floating beacon
+    // 3. Animate Camp NPCs (Bram & Injured Explorer)
     if (this.merchantCampRef) {
       this.merchantCampRef.flameGroup.scale.set(
         0.92 + Math.sin(time * 13) * 0.12,
@@ -2813,15 +3377,178 @@ export class GameEngine {
       this.merchantCampRef.npcGroup.rotation.y =
         Math.atan2(this.playerPos.x - ACT1_CAMP_POS.x, this.playerPos.z - ACT1_CAMP_POS.z);
     }
+    if (this.injuredExplorerRef) {
+      this.injuredExplorerRef.beaconMesh.rotation.y += dt * 2.1;
+      this.injuredExplorerRef.beaconMesh.position.y = 2.1 + Math.sin(time * 3.0) * 0.14;
+    }
 
-    // 2. Animate Crystal Switch Pillars
+    // 4. West Deep Grove Timed 3-Torch Puzzle tick!
+    if (!p.westTorchesSolved && this.westTorchTimer > 0) {
+      const currentLit = this.westTorches.filter((t) => t.lit).map((t) => t.id);
+      const tickRes = advanceWestTorchPuzzle(
+        { litIds: currentLit, remaining: this.westTorchTimer, solved: p.westTorchesSolved },
+        dt
+      );
+      this.westTorchTimer = tickRes.next.remaining;
+      if (tickRes.justExpired) {
+        for (const t of this.westTorches) {
+          t.lit = false;
+          t.ref.flameGroup.visible = false;
+          t.ref.ringMat.color.setHex(0xff8a30);
+        }
+        this.audio.playPlayerHurt();
+        this.setSubtitle(
+          'NARRADOR',
+          '¡El tiempo se agotó y las antorchas rúnicas se han apagado! Vuelve a encender las 3 con mayor rapidez.',
+          'crimson',
+          4.4
+        );
+        this.emitHud();
+      }
+    }
+    for (const t of this.westTorches) {
+      if (t.lit) {
+        t.ref.flameGroup.scale.set(
+          0.92 + Math.sin(time * 14 + t.pos.x) * 0.12,
+          0.95 + Math.cos(time * 18 + t.pos.z) * 0.16,
+          0.92 + Math.sin(time * 12) * 0.12
+        );
+      }
+    }
+
+    // Animate locked runic barriers
+    if (this.westSealGateRef?.barrierWall.visible) {
+      this.westSealGateRef.sealCrystal.rotation.y += dt * 2.2;
+    }
+    if (this.northInnerGateRef?.barrierWall.visible) {
+      this.northInnerGateRef.sealCrystal.rotation.y += dt * 2.4;
+    }
+
+    // 5. South Sunken Ruins Lost Relic pickup
+    for (const rel of this.southRelics) {
+      if (rel.collected) continue;
+      rel.ref.relicMesh.rotation.y += dt * 2.2;
+      rel.ref.relicMesh.position.y = 1.48 + Math.sin(time * 3.0 + rel.pos.x) * 0.12;
+      if (Math.hypot(this.playerPos.x - rel.pos.x, this.playerPos.z - rel.pos.z) < 2.2) {
+        rel.collected = true;
+        rel.ref.relicMesh.visible = false;
+        if (!p.southRelicsCollected.includes(rel.id)) {
+          p.southRelicsCollected.push(rel.id);
+        }
+        this.audio.playBrillanoCollect();
+        this.spawnParticleBurst(
+          _v2.set(rel.pos.x, rel.pos.y + 1.5, rel.pos.z),
+          24,
+          0x4cf4b4,
+          6.2,
+          1.05
+        );
+        const count = p.southRelicsCollected.length;
+        this.setSubtitle(
+          'ARANEL',
+          count >= 3
+            ? '¡Todas las Reliquias Perdidas encontradas (3/3)! Regresa con el Explorador Herido en el Campamento Central.'
+            : `¡Reliquia Perdida recuperada (${count}/3)!`,
+          'emerald',
+          4.5
+        );
+        this.checkAct1Progression(false);
+      }
+    }
+
+    // 6. North Sanctuary Pushable Runic Blocks -> Push by walking into them & check Pressure Plates!
+    if (currentSector === 'norte' && p.northDoorOpened) {
+      let movedAny = false;
+      for (const blk of this.pushBlocks) {
+        if (blk.locked) continue;
+        const dx = blk.pos.x - this.playerPos.x;
+        const dz = blk.pos.z - this.playerPos.z;
+        const absX = Math.abs(dx);
+        const absZ = Math.abs(dz);
+        if (absX < 1.85 && absZ < 1.85 && Math.abs(this.playerPos.y - blk.pos.y) < 1.3) {
+          const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
+          if (speed > 0.8) {
+            const pushSpd = 3.6 * dt;
+            if (absX > absZ) {
+              const dir = Math.sign(dx);
+              if (this.playerVel.x * dir > 0.4) {
+                blk.pos.x = THREE.MathUtils.clamp(blk.pos.x + dir * pushSpd, -23.5, 23.5);
+                movedAny = true;
+              }
+            } else {
+              const dir = Math.sign(dz);
+              if (this.playerVel.z * dir > 0.4) {
+                blk.pos.z = THREE.MathUtils.clamp(blk.pos.z + dir * pushSpd, -118.5, -77.5);
+                movedAny = true;
+              }
+            }
+            blk.pos.y = groundHeightAt(blk.pos.x, blk.pos.z, 'alba');
+            blk.ref.group.position.copy(blk.pos);
+          }
+        }
+      }
+
+      if (movedAny || !p.northBlocksSolved) {
+        const plateEval = evaluatePressurePlates(
+          this.pushBlocks.map((b) => ({ x: b.pos.x, z: b.pos.z })),
+          ACT1_NORTH_PLATES
+        );
+        let newlyActivated = false;
+        this.pressurePlates.forEach((pl, idx) => {
+          const isNow = plateEval.plateStates[idx];
+          if (isNow && !pl.active) {
+            newlyActivated = true;
+            this.audio.playBrillanoCollect();
+            this.spawnParticleBurst(
+              _v2.set(pl.pos.x, pl.pos.y + 0.8, pl.pos.z),
+              20,
+              0x62f2ff,
+              5.6,
+              0.95
+            );
+          }
+          pl.active = isNow;
+          pl.ref.plateMesh.position.y = isNow ? 0.12 : 0.2;
+          pl.ref.ringMat.color.setHex(isNow ? 0x62f2ff : 0xffa638);
+        });
+
+        // Snap & lock blocks that reach a plate
+        for (const blk of this.pushBlocks) {
+          for (const pl of ACT1_NORTH_PLATES) {
+            if (Math.hypot(blk.pos.x - pl.x, blk.pos.z - pl.z) <= 1.35) {
+              blk.pos.set(pl.x, groundHeightAt(pl.x, pl.z, 'alba'), pl.z);
+              blk.ref.group.position.copy(blk.pos);
+              blk.locked = true;
+              blk.ref.runeMat.color.setHex(0x62f2ff);
+              blk.ref.runeMat.emissive.setHex(0x18c4ff);
+            }
+          }
+        }
+
+        const activePlateCount = plateEval.plateStates.filter(Boolean).length;
+        if (plateEval.allSolved) {
+          p.northBlocksSolved = true;
+        }
+        if (newlyActivated) {
+          this.setSubtitle(
+            'ARANEL',
+            `¡Placa de presión activada (${activePlateCount}/2)!`,
+            'cyan',
+            3.6
+          );
+          this.checkAct1Progression(false);
+        }
+      }
+    }
+
+    // 7. Animate Sanctuary Crystal Switches
     for (const sw of this.crystalSwitches) {
       sw.ref.crystalMesh.rotation.y += dt * (sw.activated ? 2.6 : 1.1);
       sw.ref.crystalMesh.position.y = 1.9 + Math.sin(time * 2.8 + sw.id) * 0.08;
       sw.ref.ringMesh.rotation.z += dt * (sw.activated ? 2.2 : 0.6);
     }
 
-    // 3. Animate Nadia's glowing cloak clue beam
+    // 8. Animate Nadia's glowing cloak clue beam & Mirador Brillano Relic
     if (this.nadiaClueMesh) {
       const beam = this.nadiaClueMesh.getObjectByName('clueBeam');
       if (beam) {
@@ -2830,23 +3557,24 @@ export class GameEngine {
         beam.scale.set(pulse, 1, pulse);
       }
     }
-
-    // 4. Animate & collect Highlighted Brillano Relic (Reliquia del Alba)
     if (this.highlightedRelicMesh) {
       const halo = this.highlightedRelicMesh.getObjectByName('relicOuterRing');
       if (halo) {
         halo.rotation.y += dt * 1.9;
         halo.rotation.z -= dt * 1.4;
       }
-      const distToRelic = Math.hypot(
-        this.playerPos.x - this.highlightedRelicMesh.position.x,
-        this.playerPos.z - this.highlightedRelicMesh.position.z
-      );
-      if (distToRelic < 2.5 && !this.act1Progress.relicCollected) {
+      if (
+        !p.relicCollected &&
+        Math.hypot(
+          this.playerPos.x - this.highlightedRelicMesh.position.x,
+          this.playerPos.z - this.highlightedRelicMesh.position.z
+        ) < 2.5
+      ) {
         this.actorGroup.remove(this.highlightedRelicMesh);
         this.highlightedRelicMesh = null;
-        this.brillanosCount += 15;
-        this.act1Progress.relicCollected = true;
+        this.brillanosCount += 25;
+        p.relicCollected = true;
+        this.audio.playBrillanoCollect();
         this.spawnParticleBurst(
           this.playerPos.clone().add(new THREE.Vector3(0, 1.3, 0)),
           32,
@@ -2858,37 +3586,106 @@ export class GameEngine {
       }
     }
 
-    // 5. Contextual proximity prompt (Bram's Camp Shop or Nadia's Clue)
+    // 9. Trigger East Quarry 2-Wave Ambush & North Sanctuary Guardians on entry
+    if (
+      !this.eastAmbushSpawned &&
+      !p.eastAmbushCleared &&
+      p.eastAmbushWave === 0 &&
+      this.playerPos.x >= ACT1_EAST_AMBUSH_TRIGGER_X &&
+      Math.abs(this.playerPos.z) < 36
+    ) {
+      this.spawnEastAmbushWave1();
+    }
+    if (
+      !this.northGuardiansSpawned &&
+      p.northDoorOpened &&
+      !p.northGuardianDefeated &&
+      this.playerPos.z <= -80 &&
+      Math.abs(this.playerPos.x) < 28
+    ) {
+      this.spawnNorthSanctuaryGuardians();
+    }
+
+    // 10. Contextual proximity prompts across all 5 sectors
     let nextPrompt: InteractPromptState | null = null;
-    const distToCamp = Math.hypot(
-      this.playerPos.x - ACT1_CAMP_POS.x,
-      this.playerPos.z - ACT1_CAMP_POS.z
-    );
-    if (distToCamp <= 6.2) {
+    if (Math.hypot(this.playerPos.x - ACT1_CAMP_POS.x, this.playerPos.z - ACT1_CAMP_POS.z) <= 6.0) {
       nextPrompt = {
         id: 'camp_merchant',
         label: 'Hablar con Bram · Tienda de Brillanos',
         hintDesktop: 'Pulsa F',
         hintTouch: 'Tocar',
       };
-      if (!this.act1Progress.campVisited) {
-        this.act1Progress.campVisited = true;
-        this.setSubtitle(
-          'BRAM',
-          '¡Hola, Aranel! Qué alivio verte en pie. Acércate a mi puesto para invertir tus Brillanos en mejoras antes de cruzar a las Ruinas.',
-          'emerald',
-          4.8
-        );
-        this.triggerAutoSave();
-      }
-    } else if (this.nadiaClueMesh && !this.act1Progress.nadiaClueFound) {
+    } else if (Math.hypot(this.playerPos.x - ACT1_EXPLORER_POS.x, this.playerPos.z - ACT1_EXPLORER_POS.z) <= 5.2) {
+      nextPrompt = {
+        id: 'camp_explorer',
+        label:
+          p.southRelicsCollected.length >= ACT1_SOUTH_RELICS_TOTAL && !p.southQuestCompleted
+            ? 'Entregar 3 Reliquias al Explorador'
+            : 'Hablar con el Explorador Herido',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (
+      !p.bridgeLowered &&
+      Math.hypot(this.playerPos.x - ACT1_BRIDGE_LEVER_POS.x, this.playerPos.z - ACT1_BRIDGE_LEVER_POS.z) <= 4.4
+    ) {
+      nextPrompt = {
+        id: 'bridge_mechanism',
+        label: 'Activar Manivela · Bajar Puente Norte',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (
+      !p.westKeyCollected &&
+      p.westTorchesSolved &&
+      Math.hypot(this.playerPos.x - ACT1_WEST_KEY_CHEST_POS.x, this.playerPos.z - ACT1_WEST_KEY_CHEST_POS.z) <= 4.2
+    ) {
+      nextPrompt = {
+        id: 'west_key_chest',
+        label: 'Abrir Cofre · Llave Rúnica 1',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (
+      !p.eastWalkwayLowered &&
+      Math.hypot(this.playerPos.x - ACT1_EAST_WALKWAY_SWITCH_POS.x, this.playerPos.z - ACT1_EAST_WALKWAY_SWITCH_POS.z) <= 4.2 &&
+      this.playerPos.y >= 6.0
+    ) {
+      nextPrompt = {
+        id: 'east_walkway_switch',
+        label: 'Bajar Pasarela de la Cantera',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (
+      !p.eastKeyCollected &&
+      Math.hypot(this.playerPos.x - ACT1_EAST_KEY_CHEST_POS.x, this.playerPos.z - ACT1_EAST_KEY_CHEST_POS.z) <= 4.2
+    ) {
+      nextPrompt = {
+        id: 'east_key_chest',
+        label: 'Abrir Cofre · Llave Rúnica 2',
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (
+      !p.northDoorOpened &&
+      Math.hypot(this.playerPos.x - ACT1_NORTH_DOOR_POS.x, this.playerPos.z - ACT1_NORTH_DOOR_POS.z) <= 6.2
+    ) {
+      const keys = getRunicKeyCount(p);
+      nextPrompt = {
+        id: 'north_sealed_door',
+        label: keys >= 2 ? 'Abrir Puerta Sellada (2/2 Llaves)' : `Puerta Sellada (${keys}/2 Llaves Rúnicas)`,
+        hintDesktop: 'Pulsa F',
+        hintTouch: 'Tocar',
+      };
+    } else if (this.nadiaClueMesh && !p.nadiaClueFound && isNorthSanctuaryTrialComplete(p)) {
       const distToClue = Math.hypot(
         this.playerPos.x - ACT1_NADIA_CLUE_POS.x,
         this.playerPos.z - ACT1_NADIA_CLUE_POS.z
       );
-      if (distToClue <= 1.75) {
+      if (distToClue <= 1.9) {
         this.inspectNadiaClue();
-      } else if (distToClue <= 4.4) {
+      } else if (distToClue <= 4.6) {
         nextPrompt = {
           id: 'nadia_clue',
           label: 'Examinar rastro de Nadia',
@@ -2903,17 +3700,6 @@ export class GameEngine {
     this.interactPrompt = nextPrompt;
     if (prevId !== nextId) {
       this.emitHud();
-    }
-
-    // 6. Trigger Etapa 4 Canyon 2-Wave Ambush once player crosses z < ACT1_AMBUSH_TRIGGER_Z
-    if (
-      this.act1Progress.tramo === 4 &&
-      !this.ambushSpawned &&
-      this.act1Progress.ambushWave === 0 &&
-      !this.act1Progress.ambushDefeated &&
-      this.playerPos.z < ACT1_AMBUSH_TRIGGER_Z
-    ) {
-      this.spawnAct1AmbushWave1();
     }
   }
 
@@ -3268,6 +4054,7 @@ export class GameEngine {
     const preColX = this.playerPos.x;
     const preColZ = this.playerPos.z;
     const { circles, boxes } = this.getActiveWorldColliders();
+    const albaConstraints = this.getAlbaConstraints();
     const col = resolveSolidCollisionsXZ(
       preColX,
       preColZ,
@@ -3276,7 +4063,8 @@ export class GameEngine {
       circles,
       boxes,
       this.worldId,
-      PLAYABLE_RADIUS_SANCTUARY
+      PLAYABLE_RADIUS_SANCTUARY,
+      albaConstraints
     );
     this.playerPos.x = col.x;
     this.playerPos.z = col.z;
@@ -3297,7 +4085,7 @@ export class GameEngine {
       }
     }
 
-    const groundY = surfaceHeightAt(this.playerPos.x, this.playerPos.z, this.worldId, this.playerPos.y);
+    const groundY = surfaceHeightAt(this.playerPos.x, this.playerPos.z, this.worldId, this.playerPos.y, albaConstraints);
     if (this.playerPos.y <= groundY) {
       if (!this.isGrounded && this.playerVel.y < -3.5) {
         this.landTimer = 0.24;
@@ -3313,21 +4101,28 @@ export class GameEngine {
       this.isGrounded = false;
     }
 
-    // Expose lightweight read-only state for automated verification of stages, elevation & solid collisions
+    // Expose lightweight read-only state for automated verification of all 5 sectors, puzzles & solid collisions
     (window as unknown as Record<string, unknown>).__ARANEL_STATE__ = {
       phase: this.phase,
       worldId: this.worldId,
       x: Number(this.playerPos.x.toFixed(2)),
       y: Number(this.playerPos.y.toFixed(2)),
       z: Number(this.playerPos.z.toFixed(2)),
-      zone: this.worldId === 'alba' ? getAct1ZoneAtZ(this.playerPos.z) : 0,
-      tramo: this.act1Progress.tramo,
-      ambushWave: this.act1Progress.ambushWave,
+      sector: this.worldId === 'alba' ? getAct1SectorAt(this.playerPos.x, this.playerPos.z) : 'sanctuary',
+      runicKeys: getRunicKeyCount(this.act1Progress),
+      southRelics: this.act1Progress.southRelicsCollected.length,
+      northBridgeLowered: this.act1Progress.bridgeLowered,
+      northDoorOpened: this.act1Progress.northDoorOpened,
+      westTorchesSolved: this.act1Progress.westTorchesSolved,
+      westTorchTimer: Number(this.westTorchTimer.toFixed(1)),
+      eastWalkwayLowered: this.act1Progress.eastWalkwayLowered,
+      northPlates: this.pressurePlates.filter((pl) => pl.active).length,
+      northCrystals: this.crystalSwitches.filter((sw) => sw.activated).length,
       aliveGoblins: this.getAliveGoblinCount(),
       collided: this.lastPlayerCollided,
       brillanos: this.brillanosCount,
       hp: Math.round(this.playerHp),
-      lockedGates: this.zoneGates.filter((g) => g.box.active !== false).map((g) => g.id),
+      interactPromptId: this.interactPrompt?.id ?? null,
     };
 
     // Sword attack state machine (windup -> active -> recover)
@@ -3531,7 +4326,7 @@ export class GameEngine {
         const dot = (dx * forwardX + dz * forwardZ) / Math.max(0.001, dist);
         if (dot > 0.1 || dist < 1.3) {
           this.attackHitSet.add(g.id);
-          this.damageGoblin(g, dmg, heavy);
+          this.damageGoblin(g, dmg, heavy, 'sword', this.playerPos);
         }
       }
     }
@@ -3540,15 +4335,22 @@ export class GameEngine {
       for (const d of this.destructibles) {
         if (d.destroyed) continue;
         const dist = Math.hypot(d.pos.x - this.playerPos.x, d.pos.z - this.playerPos.z);
-        if (dist <= 3.1) {
+        if (dist <= 3.3) {
           this.hitDestructible(d);
         }
       }
       for (const sw of this.crystalSwitches) {
         if (sw.activated) continue;
         const dist = Math.hypot(sw.pos.x - this.playerPos.x, sw.pos.z - this.playerPos.z);
-        if (dist <= 3.3 && Math.abs(sw.pos.y - this.playerPos.y) <= 2.4) {
+        if (dist <= 3.4 && Math.abs(sw.pos.y - this.playerPos.y) <= 2.5) {
           this.activateCrystalSwitch(sw);
+        }
+      }
+      for (const t of this.westTorches) {
+        if (t.lit) continue;
+        const dist = Math.hypot(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
+        if (dist <= 3.5) {
+          this.lightWestTorch(t.id);
         }
       }
     }
@@ -3614,6 +4416,7 @@ export class GameEngine {
     this.nadiaPos.x += moveX * dt;
     this.nadiaPos.z += moveZ * dt;
     const { circles: nadiaCircles, boxes: nadiaBoxes } = this.getActiveWorldColliders();
+    const nadiaConstraints = this.getAlbaConstraints();
     const nadiaCol = resolveSolidCollisionsXZ(
       this.nadiaPos.x,
       this.nadiaPos.z,
@@ -3622,11 +4425,18 @@ export class GameEngine {
       nadiaCircles,
       nadiaBoxes,
       this.worldId,
-      PLAYABLE_RADIUS_SANCTUARY
+      PLAYABLE_RADIUS_SANCTUARY,
+      nadiaConstraints
     );
     this.nadiaPos.x = nadiaCol.x;
     this.nadiaPos.z = nadiaCol.z;
-    this.nadiaPos.y = surfaceHeightAt(this.nadiaPos.x, this.nadiaPos.z, this.worldId, this.nadiaPos.y + 0.4);
+    this.nadiaPos.y = surfaceHeightAt(
+      this.nadiaPos.x,
+      this.nadiaPos.z,
+      this.worldId,
+      this.nadiaPos.y + 0.4,
+      nadiaConstraints
+    );
 
     const spd = Math.hypot(moveX, moveZ);
     this.nadiaGait += spd * dt * 2.1;
@@ -3783,6 +4593,7 @@ export class GameEngine {
 
   private updateGoblins(dt: number, time: number): void {
     const { circles, boxes } = this.getActiveWorldColliders();
+    const albaConstraints = this.getAlbaConstraints();
     let activeAttackers = 0;
     for (const g of this.goblins) {
       if (g.state === 'windup' || g.state === 'attack') activeAttackers++;
@@ -3814,57 +4625,147 @@ export class GameEngine {
       const dz = this.playerPos.z - g.pos.z;
       const dist = Math.hypot(dx, dz);
 
-      // Stage leashing in Act I's ~440m corridor so distant stages' patrols wait inside their own area!
+      // Sector leashing so enemies stay in their own sector & patrol home area
       const aggroRange =
         this.phase === 'prologue_battle'
           ? 999
-          : g.tag === 'ambush' || g.tag === 'chief'
-          ? 54
-          : 28;
+          : g.tag === 'east_ambush' || g.tag === 'north_guardian' || g.tag === 'chief'
+          ? 44
+          : 26;
 
       const ringMat = g.rig.telegraphRing.material as THREE.MeshBasicMaterial;
       if (dist > aggroRange) {
+        g.rig.telegraphRing.visible = false;
         ringMat.opacity = 0;
+        if (g.rig.telegraphLine) g.rig.telegraphLine.visible = false;
         g.vel.multiplyScalar(0.82);
         g.rig.root.position.copy(g.pos);
         continue;
       }
 
-      g.yaw = Math.atan2(dx, dz);
+      // Shielded Sentinels turn slowly during windup/recover so agile players can flank them!
+      const targetYaw = Math.atan2(dx, dz);
+      if (g.archetype === 'shield' && (g.state === 'windup' || g.state === 'recover')) {
+        let diff = targetYaw - g.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        g.yaw += diff * Math.min(1, dt * 1.4);
+      } else if (!(g.archetype === 'lancer' && g.state === 'attack')) {
+        g.yaw = targetYaw;
+      }
       g.rig.root.rotation.y = g.yaw;
       g.stateTimer -= dt;
 
-      // Distinct policies per archetype:
-      if (g.state === 'approach' || g.state === 'idle') {
-        ringMat.opacity = 0;
-        const desiredRange = g.variant === 'ranged' ? 9.5 : g.variant === 'brute' ? 2.3 : 1.9;
-        const moveSpd = g.variant === 'chaser' ? 5.2 : g.variant === 'ranged' ? 3.8 : 3.2;
+      // Shield stance pose for Centinela con Escudo
+      if (g.archetype === 'shield') {
+        const shieldRaised = g.state === 'approach' || g.state === 'idle' || g.state === 'windup';
+        g.rig.leftArm.rotation.x = THREE.MathUtils.lerp(
+          g.rig.leftArm.rotation.x,
+          shieldRaised ? -0.95 : -0.15,
+          1 - Math.exp(-8 * dt)
+        );
+      }
 
-        if (g.variant === 'ranged' && dist < 6.2) {
+      // Distinct tactical combat policies per archetype:
+      if (g.state === 'approach' || g.state === 'idle') {
+        g.rig.telegraphRing.visible = false;
+        ringMat.opacity = 0;
+        if (g.rig.telegraphLine) g.rig.telegraphLine.visible = false;
+
+        const isLancer = g.archetype === 'lancer';
+        const isShield = g.archetype === 'shield';
+        const isScout = g.archetype === 'scout';
+
+        const desiredRange = isLancer
+          ? 10.2
+          : isShield
+          ? 2.55
+          : g.variant === 'ranged'
+          ? 9.5
+          : g.variant === 'brute'
+          ? 2.3
+          : 1.9;
+        const moveSpd = isScout
+          ? 6.1
+          : isShield
+          ? 3.35
+          : isLancer
+          ? 4.4
+          : g.variant === 'chaser'
+          ? 5.2
+          : g.variant === 'ranged'
+          ? 3.8
+          : 3.2;
+
+        if ((isLancer || g.variant === 'ranged') && dist < 5.6) {
           g.vel.x = THREE.MathUtils.lerp(g.vel.x, -(dx / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
           g.vel.z = THREE.MathUtils.lerp(g.vel.z, -(dz / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
         } else if (dist > desiredRange) {
-          g.vel.x = THREE.MathUtils.lerp(g.vel.x, (dx / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
-          g.vel.z = THREE.MathUtils.lerp(g.vel.z, (dz / Math.max(0.1, dist)) * moveSpd, 1 - Math.exp(-6 * dt));
+          // Fast scouts weave/flank slightly as they close distance!
+          const flankAngle = isScout ? Math.sin(time * 2.8 + g.id) * 0.42 : 0;
+          const dirX = dx / Math.max(0.1, dist);
+          const dirZ = dz / Math.max(0.1, dist);
+          const fx = dirX * Math.cos(flankAngle) - dirZ * Math.sin(flankAngle);
+          const fz = dirX * Math.sin(flankAngle) + dirZ * Math.cos(flankAngle);
+          g.vel.x = THREE.MathUtils.lerp(g.vel.x, fx * moveSpd, 1 - Math.exp(-6 * dt));
+          g.vel.z = THREE.MathUtils.lerp(g.vel.z, fz * moveSpd, 1 - Math.exp(-6 * dt));
         } else {
           g.vel.x *= 0.85;
           g.vel.z *= 0.85;
-          if (g.stateTimer <= 0 && activeAttackers < 2) {
+          if (g.stateTimer <= 0 && activeAttackers < 3) {
             activeAttackers++;
             g.state = 'windup';
-            g.stateTimer = g.variant === 'brute' ? 0.62 : 0.45;
+            if (isLancer) {
+              g.chargeAction = dist < 9.5 && g.id % 2 === 0 ? 'spear_charge' : 'bolt';
+              g.chargeDir = new THREE.Vector3(dx, 0, dz).normalize();
+              g.stateTimer = 0.68;
+            } else if (isShield) {
+              g.stateTimer = 0.72;
+            } else {
+              g.stateTimer = g.variant === 'brute' ? 0.62 : 0.42;
+            }
           }
         }
       } else if (g.state === 'windup') {
         g.vel.multiplyScalar(0.84);
+        g.rig.telegraphRing.visible = true;
         ringMat.opacity = 0.55 + Math.sin(time * 24) * 0.25;
-        g.rig.rightArm.rotation.x = -1.6;
+        if (g.rig.telegraphLine && g.archetype === 'lancer') {
+          g.rig.telegraphLine.visible = true;
+        }
+        g.rig.rightArm.rotation.x = -1.65;
         if (g.stateTimer <= 0) {
           g.state = 'attack';
-          g.stateTimer = 0.25;
+          g.rig.telegraphRing.visible = false;
           ringMat.opacity = 0;
+          if (g.rig.telegraphLine) g.rig.telegraphLine.visible = false;
 
-          if (g.variant === 'ranged') {
+          if (g.archetype === 'lancer') {
+            if (g.chargeAction === 'spear_charge' && g.chargeDir) {
+              g.stateTimer = 0.42;
+              g.vel.x = g.chargeDir.x * 14.8;
+              g.vel.z = g.chargeDir.z * 14.8;
+            } else {
+              g.stateTimer = 0.25;
+              const dir = new THREE.Vector3(dx, 0.12, dz).normalize();
+              const mesh = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.22, 0),
+                new THREE.MeshBasicMaterial({ color: 0xff428a })
+              );
+              const start = g.pos.clone().add(new THREE.Vector3(0, 1.05, 0));
+              mesh.position.copy(start);
+              this.fxGroup.add(mesh);
+              this.projectiles.push({
+                mesh,
+                pos: start,
+                vel: dir.multiplyScalar(17.5),
+                fromPlayer: false,
+                damage: getTacticalEnemyDamage('lancer', g.sector ?? 'central', Boolean(g.isBoss)),
+                life: 2.0,
+              });
+            }
+          } else if (g.variant === 'ranged') {
+            g.stateTimer = 0.25;
             const dir = new THREE.Vector3(dx, 0.15, dz).normalize();
             const mesh = new THREE.Mesh(
               new THREE.OctahedronGeometry(0.18, 0),
@@ -3882,26 +4783,39 @@ export class GameEngine {
               life: 2.0,
             });
           } else {
-            g.vel.x = (dx / Math.max(0.1, dist)) * 6.5;
-            g.vel.z = (dz / Math.max(0.1, dist)) * 6.5;
-            if (dist <= (g.isBoss ? 3.2 : g.variant === 'brute' ? 2.9 : 2.35)) {
-              const meleeDmg = g.isBoss ? 22 : g.variant === 'brute' ? 17 : 11;
+            g.stateTimer = 0.28;
+            g.vel.x = (dx / Math.max(0.1, dist)) * 6.8;
+            g.vel.z = (dz / Math.max(0.1, dist)) * 6.8;
+            const hitReach = g.isBoss ? 3.3 : g.archetype === 'shield' ? 3.05 : g.variant === 'brute' ? 2.9 : 2.35;
+            if (dist <= hitReach) {
+              const meleeDmg = g.archetype
+                ? getTacticalEnemyDamage(g.archetype, g.sector ?? 'central', Boolean(g.isBoss))
+                : g.isBoss
+                ? 22
+                : g.variant === 'brute'
+                ? 17
+                : 11;
               this.damagePlayer(meleeDmg);
             }
           }
         }
       } else if (g.state === 'attack') {
-        g.rig.rightArm.rotation.x = 0.7;
+        g.rig.rightArm.rotation.x = 0.75;
+        // Continuous hit check during Lancer's high-speed spear charge!
+        if (g.archetype === 'lancer' && g.chargeAction === 'spear_charge' && dist <= 2.15) {
+          this.damagePlayer(getTacticalEnemyDamage('lancer', g.sector ?? 'central', Boolean(g.isBoss)));
+        }
         if (g.stateTimer <= 0) {
           g.state = 'recover';
-          g.stateTimer = 0.95;
+          // Shielded Sentinels leave a generous 1.45s punish window after heavy swings!
+          g.stateTimer = g.archetype === 'shield' ? 1.45 : 0.9;
         }
       } else if (g.state === 'recover') {
         g.vel.multiplyScalar(0.86);
         g.rig.rightArm.rotation.x = THREE.MathUtils.lerp(g.rig.rightArm.rotation.x, 0, 1 - Math.exp(-8 * dt));
         if (g.stateTimer <= 0) {
           g.state = 'approach';
-          g.stateTimer = 0.65;
+          g.stateTimer = g.archetype === 'scout' ? 0.45 : 0.65;
         }
       }
 
@@ -3915,17 +4829,17 @@ export class GameEngine {
         const sdx = g.pos.x - other.pos.x;
         const sdz = g.pos.z - other.pos.z;
         const sDistSq = sdx * sdx + sdz * sdz;
-        const minSep = g.isBoss || other.isBoss ? 1.5 : 1.12;
+        const minSep = g.isBoss || other.isBoss ? 1.5 : 1.15;
         if (sDistSq < minSep * minSep && sDistSq > 0.0001) {
           const sDist = Math.sqrt(sDistSq);
-          const push = (minSep - sDist) * 0.5 / sDist;
+          const push = ((minSep - sDist) * 0.5) / sDist;
           g.pos.x += sdx * push;
           g.pos.z += sdz * push;
         }
       }
 
-      // Mandatory SOLID obstacle collisions (trees, boulders, walls, locked gates, cliffs) for every enemy!
-      const gRadius = g.isBoss ? 0.95 : 0.56;
+      // Mandatory SOLID obstacle collisions for every enemy!
+      const gRadius = g.isBoss ? 0.95 : g.archetype === 'shield' ? 0.72 : 0.56;
       const gCol = resolveSolidCollisionsXZ(
         g.pos.x,
         g.pos.z,
@@ -3934,11 +4848,12 @@ export class GameEngine {
         circles,
         boxes,
         this.worldId,
-        PLAYABLE_RADIUS_SANCTUARY
+        PLAYABLE_RADIUS_SANCTUARY,
+        albaConstraints
       );
       g.pos.x = gCol.x;
       g.pos.z = gCol.z;
-      g.pos.y = surfaceHeightAt(g.pos.x, g.pos.z, this.worldId, g.pos.y + 0.4);
+      g.pos.y = surfaceHeightAt(g.pos.x, g.pos.z, this.worldId, g.pos.y + 0.4, albaConstraints);
 
       const spd = Math.hypot(g.vel.x, g.vel.z);
       g.gaitPhase += spd * dt * 2.6;
@@ -3955,6 +4870,7 @@ export class GameEngine {
 
   private updateProjectiles(dt: number): void {
     const { circles, boxes } = this.getActiveWorldColliders();
+    const albaConstraints = this.getAlbaConstraints();
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -3967,14 +4883,14 @@ export class GameEngine {
         for (const g of this.goblins) {
           if (g.state === 'ko') continue;
           if (Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) < (g.isBoss ? 1.55 : 1.15)) {
-            this.damageGoblin(g, p.damage, false);
+            this.damageGoblin(g, p.damage, false, 'staff', p.pos);
             hit = true;
             break;
           }
         }
         if (!hit && this.phase === 'act1_playing') {
           for (const d of this.destructibles) {
-            if (!d.destroyed && Math.hypot(d.pos.x - p.pos.x, d.pos.z - p.pos.z) < 1.35) {
+            if (!d.destroyed && Math.hypot(d.pos.x - p.pos.x, d.pos.z - p.pos.z) < 1.45) {
               this.hitDestructible(d);
               hit = true;
               break;
@@ -3982,8 +4898,17 @@ export class GameEngine {
           }
           if (!hit) {
             for (const sw of this.crystalSwitches) {
-              if (!sw.activated && Math.hypot(sw.pos.x - p.pos.x, sw.pos.z - p.pos.z) < 1.5) {
+              if (!sw.activated && Math.hypot(sw.pos.x - p.pos.x, sw.pos.z - p.pos.z) < 1.55) {
                 this.activateCrystalSwitch(sw);
+                hit = true;
+                break;
+              }
+            }
+          }
+          if (!hit) {
+            for (const t of this.westTorches) {
+              if (!t.lit && Math.hypot(t.pos.x - p.pos.x, t.pos.z - p.pos.z) < 1.65) {
+                this.lightWestTorch(t.id);
                 hit = true;
                 break;
               }
@@ -4013,7 +4938,8 @@ export class GameEngine {
           circles,
           boxes,
           this.worldId,
-          PLAYABLE_RADIUS_SANCTUARY
+          PLAYABLE_RADIUS_SANCTUARY,
+          albaConstraints
         );
         if (pCol.collided) {
           hit = true;
@@ -4029,6 +4955,7 @@ export class GameEngine {
   }
 
   private updateBrillanos(dt: number, time: number): void {
+    const albaConstraints = this.getAlbaConstraints();
     for (let i = this.brillanos.length - 1; i >= 0; i--) {
       const b = this.brillanos[i];
       if (b.collected) continue;
@@ -4042,12 +4969,11 @@ export class GameEngine {
         const dx = this.playerPos.x - b.pos.x;
         const dz = this.playerPos.z - b.pos.z;
         const dist = Math.hypot(dx, dz);
-        // Smooth magnetic pull on nearby Brillano coins!
         if (dist < 4.2 && dist > 0.2) {
           const pull = (1 - dist / 4.2) * 11.5 * dt;
           b.pos.x += (dx / dist) * pull;
           b.pos.z += (dz / dist) * pull;
-          b.pos.y = surfaceHeightAt(b.pos.x, b.pos.z, this.worldId, b.pos.y + 0.6);
+          b.pos.y = surfaceHeightAt(b.pos.x, b.pos.z, this.worldId, b.pos.y + 0.6, albaConstraints);
           b.mesh.position.copy(b.pos);
         }
         if (dist < 1.65) {
@@ -4057,12 +4983,9 @@ export class GameEngine {
           this.brillanosCount++;
           if (this.phase === 'act1_playing') {
             this.act1BrillanosCollected++;
-            if (this.act1Progress.tramo === 1) {
-              this.act1Progress.tramo1BrillanosCollected++;
-            }
+            this.act1Progress.tramo1BrillanosCollected++;
             this.checkAct1Progression(false);
           }
-          // Subtle vitality spark on coin pickup
           this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 4);
           this.audio.playBrillanoCollect();
           this.spawnParticleBurst(b.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, 0xffdc66, 4.6, 0.85);
@@ -4248,21 +5171,90 @@ export class GameEngine {
     this.renderer.setSize(width, height);
   }
 
+  private buildMinimapSnapshot(): MinimapSnapshot | null {
+    if (this.worldId !== 'alba' || (this.phase !== 'act1_playing' && this.phase !== 'act1_complete')) {
+      return null;
+    }
+    const p = this.act1Progress;
+    const sector = getAct1SectorAt(this.playerPos.x, this.playerPos.z);
+    const markers: MinimapMarker[] = [
+      { id: 'camp', kind: 'camp', x: ACT1_CAMP_POS.x, z: ACT1_CAMP_POS.z },
+      { id: 'explorer', kind: 'explorer', x: ACT1_EXPLORER_POS.x, z: ACT1_EXPLORER_POS.z },
+    ];
+    markers.push({
+      id: 'bridge',
+      kind: 'bridge',
+      x: ACT1_BRIDGE_LEVER_POS.x,
+      z: ACT1_BRIDGE_LEVER_POS.z,
+      completed: p.bridgeLowered,
+    });
+    if (!p.westKeyCollected) {
+      markers.push({ id: 'key_w', kind: 'key', x: ACT1_WEST_KEY_CHEST_POS.x, z: ACT1_WEST_KEY_CHEST_POS.z });
+      if (!p.westTorchesSolved) {
+        for (const t of this.westTorches) {
+          markers.push({ id: `t_${t.id}`, kind: 'torch', x: t.pos.x, z: t.pos.z, completed: t.lit });
+        }
+      }
+    }
+    if (!p.eastKeyCollected) {
+      markers.push({ id: 'key_e', kind: 'key', x: ACT1_EAST_KEY_CHEST_POS.x, z: ACT1_EAST_KEY_CHEST_POS.z });
+      if (!p.eastWalkwayLowered) {
+        markers.push({ id: 'e_sw', kind: 'switch', x: ACT1_EAST_WALKWAY_SWITCH_POS.x, z: ACT1_EAST_WALKWAY_SWITCH_POS.z });
+      }
+    }
+    for (const rel of this.southRelics) {
+      if (!rel.collected) {
+        markers.push({ id: rel.id, kind: 'relic', x: rel.pos.x, z: rel.pos.z });
+      }
+    }
+    markers.push({
+      id: 'n_door',
+      kind: 'gate',
+      x: ACT1_NORTH_DOOR_POS.x,
+      z: ACT1_NORTH_DOOR_POS.z,
+      completed: p.northDoorOpened,
+    });
+    markers.push({ id: 'mirador', kind: 'mirador', x: ACT1_NADIA_CLUE_POS.x, z: ACT1_NADIA_CLUE_POS.z });
+
+    // Include nearby active enemies within 68m so the minimap feels tactically alive
+    for (const g of this.goblins) {
+      if (g.state === 'ko') continue;
+      if (Math.hypot(g.pos.x - this.playerPos.x, g.pos.z - this.playerPos.z) <= 68) {
+        markers.push({ id: `e_${g.id}`, kind: 'enemy', x: g.pos.x, z: g.pos.z });
+      }
+    }
+
+    return {
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      playerYaw: this.playerYaw,
+      camYaw: this.camYaw,
+      sector,
+      sectorLabel: ACT1_SECTOR_SHORT[sector],
+      bridgeLowered: p.bridgeLowered,
+      eastWalkwayLowered: p.eastWalkwayLowered,
+      northDoorOpened: p.northDoorOpened,
+      markers,
+    };
+  }
+
   private emitHud(): void {
     let objectiveTitle = '';
     let objectiveDetail = '';
     const waveLeft = this.getAliveGoblinCount();
-    const tramoMeta = ACT1_TRAMO_META[this.act1Progress.tramo];
+    const p = this.act1Progress;
+    const currentSector = this.worldId === 'alba' ? getAct1SectorAt(this.playerPos.x, this.playerPos.z) : 'central';
+    const sectorName = ACT1_SECTOR_LABELS[currentSector];
+    const sectorShort = ACT1_SECTOR_SHORT[currentSector];
+    const runicKeys = getRunicKeyCount(p);
+    const southRelics = p.southRelicsCollected.length;
+    const activePlates = p.northBlocksSolved ? 2 : this.pressurePlates.filter((pl) => pl.active).length;
+    const activeCrystals = p.northCrystalsSolved ? 2 : this.crystalSwitches.filter((sw) => sw.activated).length;
 
-    // Check if Caudillo Korvak (Tramo 4 mini-boss) is active
     const chiefGoblin =
       this.phase === 'act1_playing'
         ? this.goblins.find((g) => g.isBoss && g.state !== 'ko') ?? null
         : null;
-    const ambushRemaining =
-      this.phase === 'act1_playing'
-        ? this.goblins.filter((g) => g.state !== 'ko' && (g.tag === 'ambush' || g.tag === 'chief')).length
-        : 0;
 
     if (this.phase === 'prologue_intro') {
       objectiveTitle = 'Prólogo · El Asalto al Santuario';
@@ -4276,33 +5268,40 @@ export class GameEngine {
       objectiveTitle = 'Prólogo · El Secuestro de Nadia';
       objectiveDetail = '¡Drevon escapa hacia las Tierras Fracturadas!';
     } else if (this.phase === 'act1_wakeup') {
-      objectiveTitle = 'Etapa 1/5 · Despertar y Reconocimiento';
+      objectiveTitle = 'Acto I · El Claro del Alba';
       objectiveDetail = 'Despiertas en el Claro del Alba...';
     } else if (this.phase === 'act1_playing' || this.phase === 'act1_complete') {
-      objectiveTitle = tramoMeta.objectiveTitle;
-      if (this.act1Progress.tramo === 1) {
-        const eDone = Math.min(ACT1_TRAMO1_ENEMIES_TARGET, this.act1Progress.tramo1EnemiesDefeated);
-        const bDone = Math.min(ACT1_TRAMO1_BRILLANOS_TARGET, this.act1Progress.tramo1BrillanosCollected);
-        objectiveDetail = `Despeja patrullas (${eDone}/${ACT1_TRAMO1_ENEMIES_TARGET}) y reúne Brillanos (${bDone}/${ACT1_TRAMO1_BRILLANOS_TARGET}) para abrir el paso`;
-      } else if (this.act1Progress.tramo === 2) {
-        objectiveDetail = 'Llega al Campamento, habla con Bram y adquiere al menos 1 mejora o suministro';
-      } else if (this.act1Progress.tramo === 3) {
-        objectiveDetail = `Explora las Ruinas y activa los 3 Cristales del Eco (${this.act1Progress.puzzleSwitchesActivated}/${ACT1_PUZZLE_SWITCHES_TOTAL}) para abrir el Cañón`;
-      } else if (this.act1Progress.tramo === 4) {
-        if (!this.ambushSpawned) {
-          objectiveDetail = 'Cruza el sello abierto hacia el Cañón del Alba (Etapa 4)';
-        } else if (this.act1Progress.ambushWave === 1 && !this.act1Progress.ambushWave1Cleared) {
-          objectiveDetail = `Emboscada · Oleada 1/2: derrota a los duendecillos ágiles (${ambushRemaining} restantes)`;
+      objectiveTitle = sectorName;
+      if (p.nadiaClueFound) {
+        objectiveDetail = '¡Región del Alba completada! Camino abierto hacia las Mazmorras de Piedra Viva';
+      } else if (p.northDoorOpened) {
+        if (!isNorthSanctuaryTrialComplete(p)) {
+          objectiveDetail = `Santuario de Prueba: Placas ${activePlates}/2 · Cristales ${activeCrystals}/2 · Guardianes ${p.northGuardianDefeated ? '✓' : 'Activos'}`;
         } else {
-          objectiveDetail = `Emboscada · Oleada 2/2: derrota al grupo reforzado y al Centinela Korvak (${ambushRemaining} restantes)`;
+          objectiveDetail = 'Sube al Mirador del Alba e inspecciona el rastro luminoso de Nadia';
         }
-      } else if (!this.act1Progress.nadiaClueFound) {
-        const relicDone = this.act1Progress.relicCollected ? '✓' : 'opcional';
-        objectiveDetail = `Sube al Mirador del Alba e inspecciona el rastro de Nadia (Reliquia: ${relicDone})`;
+      } else if (runicKeys < ACT1_RUNIC_KEYS_TOTAL) {
+        objectiveDetail = `Consigue las 2 Llaves Rúnicas (${runicKeys}/2: Oeste y Este) y baja el Puente Norte`;
+      } else if (!p.bridgeLowered) {
+        objectiveDetail = 'Tienes las 2 Llaves Rúnicas (2/2): activa la manivela del Puente Norte en el Campamento';
       } else {
-        objectiveDetail = '¡Hora 1 completada! Progreso guardado rumbo a las Mazmorras de Piedra Viva';
+        objectiveDetail = 'Cruza el Puente Norte y abre la Puerta Sellada con tus 2 Llaves Rúnicas';
       }
     }
+
+    const activePuzzleTimer: ActivePuzzleTimer | null =
+      this.phase === 'act1_playing' && !p.westTorchesSolved && this.westTorchTimer > 0
+        ? {
+            label: `Antorchas Rúnicas (${this.westTorches.filter((t) => t.lit).length}/3)`,
+            remaining: Number(this.westTorchTimer.toFixed(1)),
+            total: ACT1_WEST_TORCH_DURATION,
+          }
+        : null;
+
+    const mainQuestSummary = `Llaves Rúnicas ${runicKeys}/${ACT1_RUNIC_KEYS_TOTAL} · Puente ${p.bridgeLowered ? 'Bajado' : 'Alzado'}`;
+    const sideQuestSummary = p.southQuestCompleted
+      ? 'Misión Secundaria (Ruinas Sur): Completada ✓'
+      : `Misión Secundaria: Reliquias Perdidas del Sur ${southRelics}/${ACT1_SOUTH_RELICS_TOTAL}`;
 
     this.onHudUpdate({
       phase: this.phase,
@@ -4319,9 +5318,19 @@ export class GameEngine {
       defeatedEnemies: this.defeatedEnemies,
       act1EnemiesTarget: this.act1EnemiesTarget,
       act1EnemiesDefeated: this.act1EnemiesDefeated,
-      act1Tramo: this.act1Progress.tramo,
-      act1TramoLabel: `Etapa ${this.act1Progress.tramo}/${ACT1_TOTAL_STAGES} · ${tramoMeta.timeBracket}`,
-      act1Progress: { ...this.act1Progress },
+      act1Tramo: p.tramo,
+      act1TramoLabel: `${sectorShort} · ${runicKeys}/2 Llaves`,
+      act1Progress: { ...p, southRelicsCollected: [...p.southRelicsCollected] },
+      act1Sector: currentSector,
+      act1SectorLabel: sectorShort,
+      runicKeysCount: runicKeys,
+      runicKeysTotal: ACT1_RUNIC_KEYS_TOTAL,
+      southRelicsCount: southRelics,
+      southRelicsTotal: ACT1_SOUTH_RELICS_TOTAL,
+      mainQuestSummary,
+      sideQuestSummary,
+      activePuzzleTimer,
+      minimap: this.buildMinimapSnapshot(),
       isCrouching: this.isCrouching,
       isLockedOn: this.isLockedOn,
       activeWeapon: this.activeWeapon,
